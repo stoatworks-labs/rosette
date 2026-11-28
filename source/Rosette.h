@@ -22,10 +22,11 @@
     runs, the fattening of the midtones as the ink spreads, and the
     overprint arithmetic that makes cyan over yellow green.
 
-    **Two passes**, in Shaders.h. Separation into a mipmapped CMYK buffer
-    (with the picture's alpha beside it, mipmapped too, so a cell's ink is
-    the picture's and not the picture's diluted by transparency), then one
-    print pass that screens all four plates and lays the inks down.
+    **Three passes**, in Shaders.h. Separation into a mipmapped CMYK buffer,
+    a cover pass that puts the picture's alpha beside it, mipmapped too, so
+    a cell's ink is the picture's and not the picture's diluted by
+    transparency, then one print pass that screens all four plates and lays
+    the inks down.
 
     See AGENTS.md for the traps.
 */

@@ -7,8 +7,10 @@
 > originals (**264,196 points, no disagreement past 1e-5**), printed area follows
 > the dot-gain curve to **1%**, and screen angle and registration come back to
 > **0.06°** and **0.05 px** (see [Status](#status)). The Resolume build has been
-> **registered, loaded and instantiated in Resolume Arena 7.27.1** on Windows, but
-> on a software rasteriser: never on a GPU in Resolume, and never in Arena on macOS.
+> **registered, loaded and instantiated in Resolume Arena 7.27.1** on Windows, on
+> a software rasteriser, and loaded in **Arena 7.29 on macOS**, where its presets
+> list in Arena's own menu and recall exactly; that run checked the presets and
+> nothing else. WINDOWS_PENDING
 > The [OpenFX build](#openfx--resolve-vegas-nuke-natron) matches the GPU in **over
 > 99% of pixels** (a mean of **0.002/255** apart) and renders **byte-identical** to
 > the test host in DaVinci Resolve Studio 21.1 on macOS, as a Fusion tool. It's
@@ -133,11 +135,38 @@ Density, a switch per plate and Solo.
 
 **Output:** Mix.
 
+**Transparency** prints as the opaque picture would, faded by its alpha, in both
+builds. Each cell's ink is divided by how much of the cell the picture covers,
+so a logo on transparency prints solid to its edge and a half-transparent
+shadow fades rather than thinning to a grey haze.
+
 **Six presets:** Offset Litho, Newspaper, Riso 2-Colour, Silkscreen, Moiré,
 Drifting Press. Riso is two plates (the cyan separation on a Riso blue, the
 magenta on fluorescent pink) with no black, no yellow, a coarse screen, a press
 that drifts and the paper showing through, which is most of what makes a Riso
 look like one.
+
+## Presets in Resolume's menu
+
+Rosette also puts nine presets in Resolume's own preset menu, the dropdown at
+the top of the effect's panel. Six are the presets above (listed as Offset
+Litho, Newspaper, Riso 2-Colour, Silkscreen, Moire and Drifting Press), and
+picking one sets the Preset control as well as the sliders. Three are only in
+Resolume's menu, and set the sliders with Preset on Custom:
+
+- **Pop Art Dots**: a coarse round screen, about 19 pixels, at full strength on white.
+- **Old Magazine**: elliptical dots, faded inks, a cream stock and a slow wander.
+- **Line Engraving**: a fine line screen, so tones turn into ruled lines.
+
+They leave the registration offsets, the audio routing, Audio Drive, Solo, Mix
+and Arena's own Opacity alone.
+
+There's nothing to install. The first time Arena or Avenue loads Rosette, it
+writes them into `Documents/Resolume Arena/Presets/Video Effects/SW Rosette/`
+before Resolume reads that folder, so they're there on the first launch.
+Rosette only replaces a preset it wrote and you haven't changed: edit one and
+yours stays, delete one and it stays gone. Delete the whole folder to get them
+all back. Set `STOATWORKS_ARENA_PRESETS=off` to stop it writing anything.
 
 ## Audio
 
@@ -149,6 +178,10 @@ nothing routed it's an ordinary manual halftone and behaves like one.
 
 It's a modulation source at video rate rather than a signal source: the smallest
 interval it can resolve is a frame, so a kick lands up to 17 ms late at 60 fps.
+
+Resolume draws each frame two or three times, for the preview, the output and
+the thumbnails. A draw where no time has passed moves nothing, so all three
+show the same press and the same kick.
 
 ## OpenFX — Resolve, Vegas, Nuke, Natron
 
@@ -207,7 +240,7 @@ OpenFX build.
 **How close the two builds are.** `rztest --cpu` renders the test card through
 the GPU and through the CPU print pass with the same settings, and the same
 card through the real OpenFX plugin in a test host gives the same numbers: at
-the defaults, every preset and eight more settings, at most **0.77%** of pixels
+the defaults, every preset and nine more settings, at most **0.77%** of pixels
 differ at all, a mean of at most **0.0021/255**, and more than 99.98% of pixels
 are within one 8-bit step. The rest are a handful of pixels per frame that sit
 within a rounding error of a cell boundary (a 45° plate in register puts one
@@ -254,16 +287,23 @@ measures rather than previews:
     ./build/rztest --overprint              two solids multiply as predicted
     ./build/rztest --identity               the CMYK round trip
     ./build/rztest --audio                  silence, and a beat
+    ./build/rztest --alpha                  transparency, faded by its alpha and nothing else
     ./build/rztest --cpu                    the GPU against the OpenFX build's CPU print
+    ./build/rztest --glstate                the host's GL state comes back as it went in
+    ./build/rztest --ctor                   a constructor takes microseconds
+    ./build/rztest --views                  both draws of an instant match (real time)
+    ./build/rztest --repeat 3 --out f.png   each frame drawn three times, as Resolume does
     ./build/rztest --bench                  720p through 4K
     python3 tools/sweep.py                  no control is silently dead
     tools/verify.sh                         all of it, on a fresh universal build
 
 ## Status
 
-**v0.2.0, and still early days.** v0.2.0 added the OpenFX build; the Resolume
-build renders as it did in v0.1.0, and was verified by measurement on an M4
-Max, macOS 26.4, 2026-09-21:
+**v0.2.1, and still early days.** v0.2.0 added the OpenFX build. v0.2.1 stops
+Resolume's repeat draws moving the audio and the press, prints transparency
+properly, hands Resolume's GL state back, and adds Resolume's preset menu; an
+opaque picture prints as it did. Verified by measurement on an M4 Max, macOS
+26.4, on 2026-09-21, and the rows from Repeat draws down on 2026-11-28:
 
 | Check | Result |
 | --- | --- |
@@ -278,7 +318,12 @@ Max, macOS 26.4, 2026-09-21:
 | No dead controls | all **44 sweepable** of the **49** parameters the plugin declares measurably change the picture; the other five are the FFT buffer and the four About buttons, which `tools/sweep.py` skips for stated reasons |
 | macOS binary | a local build is universal (`x86_64 arm64`), exports `plugMain`, and ad-hoc signs |
 | Host metadata | `oxbow probe` reads **SW Rosette / RZ01 / effect** |
-| Render cost | 0.15 ms/frame at 720p, 0.23 at 1080p, 0.50 at 4K — 3% of a 60 fps frame |
+| Repeat draws | each instant drawn once, three times and twelve times: **byte-identical**, with the audio and the wander both moving (v0.2.0's code: 162,005 of 230,400 pixels differed); a kick drawn three times stays at **1.0** (v0.2.0's code: 0.0) and still releases with time |
+| Transparency | flat colours at 25% and 50% alpha against the opaque print times alpha: worst **0.5/255** (v0.2.0's code: 43.8/255); a solid logo on transparency prints solid to its edge and nothing outside it |
+| Host GL state | the first frame, a steady one, a repeat draw, a resize, a preset, Solo, Mix and the audio: every draw hands the host's state back as it found it |
+| Constructor | **0.02 ms**, the first one in a process too, and no disk touched (it used to spawn a shell for its log folder, about 4 ms) |
+| Resolume's preset menu | Arena 7.29, through its REST API, on a local build: all **9** presets listed, and each recalls exactly |
+| Render cost | 0.18 ms/frame at 720p, 0.21 at 1080p, 0.66 at 4K — 3.9% of a 60 fps frame. The cover pass adds about 0.1 ms at 4K, and the bench is noisy |
 
 Run `tools/verify.sh` before you believe any of it.
 
@@ -288,8 +333,8 @@ host:
 
 | Check | Result |
 | --- | --- |
-| GPU against the CPU print, on the test card | 16 cases — the defaults at 640×360 and 1920×1080, all six presets half a second in, seven settings across every control group, and a soft alpha ramp at half Mix: at most **0.77%** of pixels differ, at most **0.0135%** by more than one step, mean at most **0.0021/255**; the largest single difference is one pixel on a cell boundary of a wandering plate |
-| …and the comparison can fail | the GPU at Screen 0.46 against the CPU at 0.48: **70%** of pixels differ, mean **41.7/255** |
+| GPU against the CPU print, on the test card | 17 cases — the defaults at 640×360 and 1920×1080 and with the black plate a hair out of register, all six presets half a second in, seven settings across every control group, and a soft alpha ramp at half Mix: at most **0.77%** of pixels differ, at most **0.0135%** by more than one step, mean at most **0.0021/255**; the largest single difference is one pixel on a cell boundary of a wandering plate |
+| …and the comparison can fail | the GPU at Screen 0.46 against the CPU at 0.47: **70%** of pixels differ, 68.7% by more than one step, mean **41.27/255** |
 | The real plugin in a host | the same card through `Rosette.ofx.bundle` gives the same numbers as the in-process check, so the pixel marshalling adds nothing |
 | Render order | frame 37 rendered alone, after frames 0–36, and after 60, 5 and 0 — byte-identical every time; 38 frames of a wandering press are 38 different pictures |
 | Mix 0 | the host is told the effect is an identity; rendered anyway, **0** pixels differ from the input |
@@ -298,12 +343,22 @@ host:
 | Bundle | universal, exports `OfxGetPlugin`, `CFBundleExecutable` on disk, ad-hoc signs |
 | Render cost | **37 ms/frame** at 1920×1080 on 8 threads (the first frame in a process 54 ms: it builds the threshold table) |
 
+v0.2.1's transparency fix is in the CPU print too, and `rztest --cpu` gives the
+same bounds after it.
+
 **The OpenFX build in DaVinci Resolve**, 2026-10-04: in Resolve Studio 21.1 on
 macOS, as a Fusion tool, it renders **byte-identical** to the test host at
 24 fps. Fusion reports the frame rate on the effect but not on its clips, and
 the first build, which read a clip's, failed every frame in the same place.
 
-**The Resolume build in a real host, once.** On 2026-09-21 an x64 Windows DLL
+**The Resolume build in Arena on macOS, 2026-11-28.** v0.2.1, a local build,
+in Arena 7.29 on the same M4 Max, driven through Arena's REST API: all nine
+presets are listed in Arena's preset menu, and each recalls exactly. The
+presets are what that run checked.
+
+**The Resolume build on Windows, v0.2.1.** WINDOWS_PENDING
+
+**The Resolume build in Arena on Windows, 2026-09-21.** An x64 Windows DLL
 was cross-compiled in the Parallels guest on this Mac (ARM64 Windows 11, MSVC 2022 Build Tools,
 `cmake -A x64`, vcpkg triplet `x64-windows-static-md`; there's no x64 Windows
 machine in the *local* build loop) and taken to win-lab, an x64 Windows 11 Pro VM
@@ -326,16 +381,16 @@ still macOS-only. The effect was applied to the composition rather than to a
 clip, so the proof of instantiation is the diag log rather than the clip's
 effect list.
 
-**Not yet done.** It has **never run on a GPU in Resolume** (the one host run
-was on llvmpipe), and it has **never been instantiated in Arena on macOS**.
-Arena drew an inspector for it, but nothing in that inspector was checked
-beyond its appearing, so how the parameters *present* (whether the 49 controls
-in six groups read sensibly, whether the five colour triples show as swatches)
-is still untested. No real audio has reached the plugin in a host; the audio
-path is still only exercised by the harness's synthetic spectra, and
-Resolume's 64-bin FFT mapping is assumed rather than measured. No long session,
-no composition save or reload and no preset recall were tried in the host,
-and whether the plugin settles on Resolume's clock unit is unconfirmed (see
+**Not yet done.** Apart from the preset menu in Arena 7.29 on macOS, everything
+measured on a GPU was measured by the harness rather than in Resolume. On
+Windows Arena drew an inspector for it, but nothing in that inspector was
+checked beyond its appearing, so how the parameters *present* (whether the 49
+controls in six groups read sensibly, whether the five colour triples show as
+swatches) is still untested. No real audio has reached the plugin in a host;
+the audio path is still only exercised by the harness's synthetic spectra, and
+Resolume's 64-bin FFT mapping is assumed rather than measured. No long session
+and no composition save or reload were tried in a host, and whether the plugin
+settles on Resolume's clock unit is unconfirmed (see
 [AGENTS.md](AGENTS.md)). CI, which builds macOS and x64 Windows, and the release
 workflow have both run and passed on GitHub.
 

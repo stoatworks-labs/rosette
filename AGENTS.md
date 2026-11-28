@@ -15,7 +15,10 @@ touching the spot functions, the threshold table or the separation.
 Built 2026-09-21 in one session, from the fleet's templates (tinsel for the
 passes, harness, verify and CI; macroblock for the audio analyser; graticule
 for the preset-override shape and the About header, which started as a hand copy
-of graticule's and is generated now).
+of graticule's and is generated now). v0.2.0 added the OpenFX build. v0.2.1
+(2026-11-28) fixed what Resolume's repeat draws did to the audio and the press,
+printed transparency properly, handed Resolume's GL state back, took the shell
+out of the constructor and put nine presets in Resolume's own preset menu.
 
 ---
 
@@ -89,15 +92,94 @@ at the solids, bit-exactly.
 
 Ordered by how much time they would cost the next person.
 
+**Resolume draws every instant two or three times, and a draw with no time in
+it must move nothing.** The preview, the output and the thumbnails are each a
+`ProcessOpenGL` with SetTime repeating the same time. The audio analyser's
+one-pole `coefficient()` returned 1, snap to the target, when `dt` was 0, so
+every draw after the first was a whole release: the kick was gone before the
+output was drawn (a kick drawn three times went from 1.0 to 0.0), the
+normalising peak fell to the level so any sound read as full scale, and the
+onset bar fell to its floor. **The coefficient is 0 when `dt` is 0**, and the
+one frame that may snap is the first after a start or a `Reset()`, which
+`Update()` decides itself (`primed`), whatever `dt` says. On top of that, a
+draw whose host time moved by less than 0.5 ms is printed again from the state
+the last counted draw left, with the controls as they are now: the clock, the
+clock-unit vote, the analyser and the frame count do not move.
+`lastDrawRaw` does not move on a repeat either, so a run of tiny steps cannot
+creep into looking like a frame, and more than 8 repeats in a row is a stopped
+clock, where every draw counts again. That also covers the time before the
+clock unit is settled: on the wall-clock fallback two draws of one instant are
+a few milliseconds apart, and with Press Wander up the preview and the output
+printed different presses (162,005 of 230,400 pixels apart on v0.2.0's code).
+`--repeat N` draws every frame N times at one host time; verify.sh's "repeat
+draws" step holds 1, 3 and 12 draws an instant byte for byte, and `--views`
+drives a real-time host whose clock unit is undeclared. Until `--repeat`
+existed the harness never drew an instant twice, which is why no older suite
+saw any of it.
+
+**The plates hold ink times alpha, so a cell's mean is diluted by
+transparency.** The print pass read that mean as the ink itself, so on a clip
+with transparency the ink was thinned by the alpha and the print was then
+faded by it again: black at 50% printed as a grey haze, and a solid logo on
+transparency got a pale rim wherever a cell straddled its edge. Pass 1b,
+**cover**, mipmaps the picture's alpha into an R16F buffer the size of the
+plates, and `coverage()` divides the cell's ink by the cell's mean alpha (no
+ink at all where that is under 0.001). An opaque picture divides by exactly
+1, so it prints as before. **The CPU print carries the cover plane too**
+(`Plates::Level::cover`, rounded toward zero as the R16F target rounds, through
+the same two mip paths), so the OpenFX build has the fix and `--cpu` still
+holds. `--alpha` compares flat colours at 25% and 50% alpha with the opaque
+print times alpha: worst 43.8/255 before, 0.5/255 now.
+
+**ffglex's interleaved scopes are only right for two texture units.**
+`ScopedSamplerActivation` puts the active unit back to 0 when it ends, and
+`Scoped2DTextureBinding` unbinds whichever unit is active when *it* ends.
+Declared interleaved, they unwind in reverse: for two units that comes out
+right; for three, unit 2 unbinds itself and then unit 1's binding ends while
+unit 0 is active, so unit 1 stays bound. The print pass left the plates buffer
+on unit 1 of Resolume's context after every frame. It binds its four textures
+through `UnitTexture` (Rosette.cpp) now, which unbinds its own unit and goes
+back to unit 0. `--glstate` holds that, and the rest of what a host hands over:
+framebuffers, viewport, clear colour, blend state, pixel-store alignment,
+program, vertex array and every texture unit, after each of eleven draws (the
+first frame, a repeat draw, a resize, a preset, Solo, Mix, the audio and
+steady frames between).
+
+**`PassBuffer::Clear` runs in the middle of a frame.** It is called whenever a
+buffer is (re)allocated, which is the first frame and every resize, inside
+`ProcessOpenGL`. It used to leave the host's clear colour at transparent black
+and restore only `GL_FRAMEBUFFER`; it puts back the draw and read framebuffers,
+the viewport and the clear colour now.
+
+**The constructor must not touch the disk, and must never start a shell.**
+Arena 7.29 deinitialises one instance on another thread while it constructs the
+next, and the SDK's instantiateGL constructs the new instance (and, when the
+prototype is gone, the prototype too) before it reads the prototype's
+defaults, so a slow constructor is a wide window for the prototype to be
+deleted under it. `diag::init()` made the log folder with
+`std::system( "mkdir -p '…'" )`: a shell spawned from inside the host, about
+4 ms of the first constructor, and a quote anywhere in the path (`$HOME`,
+`ROSETTE_LOG_DIR`) closed the shell's quote early, so the folder was never
+made and nothing was ever logged. `init()` only asks for the log now; the
+folder is made with mkdir(2), a component at a time, and `plugin loaded
+build=…` written, on the first line logged, which is InitGL's GL line in
+practice. `--ctor` times the first construction in a process and the next 19
+(limit 2 ms; about 0.02 ms here) and stays out of ctest because it is a
+timing; verify.sh's "log folder" step checks that constructing makes no folder
+and that a path with quotes in it is made and logged to. The one disk access
+left in a constructor is the Arena preset installer (below): once per process,
+only inside Arena or Avenue, one small ledger read once the set is installed,
+and when it has something to report it opens the log itself.
+
 **The onset detector went deaf for a second and a half after audio started,
 and the harness is the only reason anyone knows.** The analyser keeps an
 adaptive floor — a running mean of spectral flux — and fires when the flux
 clears it by a margin. On the very first frame there is no previous frame, so
 `binPrevious` is a buffer of zeroes and *every bin reads as having risen from
-silence*: the flux comes out enormous. Worse, `dt` is zero on that frame, so
-every one-pole snaps rather than filters and the floor takes that whole number
-in one step. The bar then sits several times higher than any real onset and
-decays with a one-second time constant.
+silence*: the flux comes out enormous. Worse, that first frame snaps every
+one-pole rather than filtering (there is nothing to filter from), so the floor
+takes that whole number in one step. The bar then sits several times higher
+than any real onset and decays with a one-second time constant.
 
 Measured on the harness's own feed before the fix: a bar of **1.44** against
 hits of **0.48**, and **1 onset detected in two seconds instead of 3**. It is
@@ -281,32 +363,44 @@ provably never wanders.
     source/Controls.*          0..1 host parameters to physical units.
     source/Print.{h,cpp}       the OpenFX build's render: Configure() (controls
                                to uniforms, which the FFGL plugin calls too)
-                               and the separate/mip/print passes on the CPU,
-                               mirrored from Shaders.cpp and from the GPU's
-                               own sampling. rztest --cpu holds it.
-    source/Shaders.cpp         two passes. kSpotLibrary is shared with the
-                               harness's probe.
+                               and the separate/cover/mip/print passes on the
+                               CPU, mirrored from Shaders.cpp and from the
+                               GPU's own sampling. rztest --cpu holds it.
+    source/Shaders.cpp         three passes: separate, cover, print.
+                               kSpotLibrary is shared with the harness's probe.
     source/PassBuffer.*        FFGLFBO with the leak fixed (from tinsel).
-    source/Rosette.*           the plugin: parameters, presets, the passes.
+    source/Rosette.*           the plugin: parameters, presets, the passes,
+                               the repeat-draw guard.
     source/Diag.*              a log file, for the shader that will not compile.
+    source/ArenaPresets.*      writes the presets into Resolume's preset folder.
+                               Vendored from stoatworks-backend/resolume-presets.
+    cmake/ArenaPresets.cmake   compiles presets/arena/**.xml in. Vendored too.
+    presets/                   arena.json (generated), arena-extra.json, the
+                               harvested arena-schema.json, and the XML.
     source/ofx/RosetteOFX.cpp  the OpenFX plugin: parameters, presets, and the
                                marshalling around Print.cpp. Nothing per-pixel.
     external/openfx/           the OFX SDK subset (BSD-3), vendored, identical
                                across the fleet.
     tools/rztest/              the offline harness.
     tools/sweep.py             no control is silently dead.
+    tools/arena_presets_table.py  presets/arena.json from Presets.h.
     tools/verify.sh            all of it.
     demo/                      the browser demo. plugin.js carries a second
                                copy of the GLSL; check_shaders.py holds the
                                two together. vendor/ is synced, not edited.
 
-Two passes:
+Three passes:
 
 1. **separate** — picture size, mipmapped. RGB to CMYK with the black
    generation and the ink limit, weighted by alpha. The mip chain is what lets
    the print pass read a whole cell's mean tone in one `textureLod`, which is
    the "area-average sampling" the model needs: sampling the tone at a point
    would alias horribly against the dot lattice.
+
+   1b. **cover** — picture size, mipmapped, one channel (R16F): the picture's
+   alpha. Its mip chain is how much of each cell the picture covers, and the
+   print divides each cell's ink by that cell's mean alpha, so transparency
+   does not thin the ink (see the trap above). Opaque, it is 1 everywhere.
 2. **print** — output size, straight to the host's framebuffer. Four lattices,
    four dots, the ink model, the paper, Mix.
 
@@ -337,9 +431,10 @@ the registration offsets and the multiplicative ink model — happens in the pri
 pass. There is almost no CPU stage to leave behind.
 
 **What is the plugin's own code.** `kVertexShader`, `kSeparateShader`,
-`kSpotLibrary`, `kPrintPreamble` and `kPrintMain`, copied into `demo/plugin.js`
-character for character and assembled the way `PrintShaderSource()` assembles
-them. `demo/tools/check_shaders.py` compares all five and *also* checks the
+`kCoverShader`, `kSpotLibrary`, `kPrintPreamble` and `kPrintMain`, copied into
+`demo/plugin.js` character for character and assembled the way
+`PrintShaderSource()` assembles them, and the page runs the same three passes.
+`demo/tools/check_shaders.py` compares all six and *also* checks the
 assembly order on both sides, and `tools/verify.sh` runs it. A shader whose
 pieces were all identical and whose order had changed would otherwise pass.
 
@@ -418,16 +513,17 @@ threshold table, wander, parameter curves and preset table come from
 told, and the FFGL plugin's `ProcessOpenGL` calls it too — that refactor
 changed no pixel of the FFGL build (renders before and after are
 byte-identical). What is mirrored is only what the GPU did per fragment, in
-`Print.cpp`: the separate pass, the mip chain, `coverage()` and `main()`, and
-the GPU's own sampling (see the trap above). The GLSL side of those lines is
-not marked `//= mirrored`, because a comment added inside a shader has to be
-added to `demo/plugin.js` too and ships to the demo page; `Shaders.cpp` carries
-an edit-both note beside each shader instead, and `Print.cpp` marks every line
-it copies.
+`Print.cpp`: the separate and cover passes, the mip chain, `coverage()` and
+`main()`, and the GPU's own sampling (see the trap above). The GLSL side of
+those lines is not marked `//= mirrored`, because a comment added inside a
+shader has to be added to `demo/plugin.js` too and ships to the demo page;
+`Shaders.cpp` carries an edit-both note beside each shader instead, and
+`Print.cpp` marks every line it copies.
 
-**Rendering.** Separate the whole source into a half-float CMYK buffer (a band
-of rows per thread), build the mip chain, then print the render window (a band
-per thread through `OFX::ImageProcessor`). The threshold table is built once
+**Rendering.** Separate the whole source into a half-float CMYK buffer, with
+its alpha in a half-float cover plane beside it (a band of rows per thread),
+build both mip chains, then print the render window (a band per thread
+through `OFX::ImageProcessor`). The threshold table is built once
 per process, on first use, and deliberately never freed (the exit-teardown
 trap); nothing else outlives a render, because OFX renders frames alone, out
 of order and concurrently. `setSupportsTiles( false )`: a cell's tone comes
@@ -492,6 +588,59 @@ on a moving sequence, on a still and under `--quirks fusion`.
 
 ---
 
+## Presets in Resolume's own menu
+
+Since v0.2.1 the plugin also carries nine presets for Resolume's own preset
+menu, the dropdown at the top of the effect's panel: the six rows of
+`source/Presets.h` (Offset Litho, Newspaper, Riso 2-Colour, Silkscreen, Moire,
+Drifting Press), and three that only Resolume's menu has, in
+`presets/arena-extra.json` (Pop Art Dots, Old Magazine, Line Engraving).
+`source/ArenaPresets.{h,cpp}` writes them into
+`Documents/Resolume Arena/Presets/Video Effects/SW Rosette/` from the first
+constructor in a process, before Arena reads that folder, and only inside
+Arena or Avenue. Its ledger (`Stoatworks/arena-presets/RZ01-arena.txt`, under
+Application Support or `%APPDATA%`) is what lets it be polite: it replaces
+only a preset it wrote and nobody has edited, a preset the user deleted stays
+deleted, it never deletes anything, and deleting the whole folder brings them
+all back. `STOATWORKS_ARENA_PRESETS=off` stops it writing anything. Every
+preset leaves the registration offsets, the audio routing, Audio Drive, Solo,
+Mix and Arena's own Opacity alone, which is `Presets.h`'s own rule plus
+Opacity.
+
+**How they are maintained.** `presets/arena.json` is **generated**, never
+edited: `tools/arena_presets_table.py` writes it from `Presets.h` and appends
+the extras, so Resolume's menu and the plugin's Preset control cannot
+disagree. Choices are written by option name, looked up in the harvested
+`presets/arena-schema.json`. Then `arena_presets.py build .`, run from
+`stoatworks-backend/resolume-presets`, turns arena.json into the XML under
+`presets/arena/`, which is committed, and `cmake/ArenaPresets.cmake` compiles
+that XML in at configure time, so reconfigure CMake after a change. A new
+control or a new option needs the schema harvested again from a running Arena
+(`arena_presets.py harvest .`) before the table script will accept it.
+verify.sh's "Arena presets" step checks that arena.json agrees with
+`Presets.h` and that the XML agrees with arena.json; the second half needs the
+kit (`ARENA_PRESETS_KIT`, or the default path under
+`~/Projects/infrastructure/stoatworks-backend`) and says skipped without it.
+`source/ArenaPresets.{h,cpp}` and `cmake/ArenaPresets.cmake` are vendored:
+fix the master in `resolume-presets` and re-run its `sync.sh`, never the copy
+here.
+
+**Why a factory row sets all 32 controls and Preset, not Preset alone.**
+Arena recalls a preset by pushing every control in parameter order, with
+Preset LAST. The covered controls arrive while whatever was active before is
+still active, and a moved one drops the plugin to Custom; then the recalled
+Preset arrives and, because a preset here is an override read at render time,
+decides. So the recall ends on the recalled row from any starting state, and
+the sliders underneath it are the row's own, which is what the operator finds
+on choosing Custom afterwards. The three extras set the sliders with Preset on
+Custom, or a factory preset left active would hide them. The kit also writes
+every control a preset does not name at its default, so anything a preset
+leaves alone has to be in `keep`. `--presets` has a case for Arena's order.
+Arena lists a preset by its file name, so Moiré is listed as Moire, which is
+also the row's name in `Presets.h`.
+
+---
+
 ## What is genuinely verified, and what is assumed
 
 **Verified, by measurement, on this machine (M4 Max, macOS 26.4, 2026-09-21):**
@@ -535,30 +684,55 @@ on a moving sequence, on a still and under `--quirks fusion`.
 - **Presets survive every host behaviour.** All six rows against three hosts —
   one that echoes the plugin's values, one that restates its own, one that
   quantises to 1/1000 — and an operator edit still drops to Custom and takes
-  effect.
+  effect. Since v0.2.1 also Arena's own recall order, every control in
+  parameter order with Preset last, from every starting state.
+
+**Verified for v0.2.1, on the same machine, 2026-11-28:**
+
+- **Repeat draws change nothing.** Each instant drawn once, three times and
+  twelve times (a stopped clock, past the repeat guard) is byte-identical, with
+  the audio throwing the press and with audio and wander together. On v0.2.0's
+  code, drawn once and three times differed in 162,005 of 230,400 pixels, and
+  a kick drawn three times went from 1.0 to 0.0; it stays at 1.0 now and still
+  releases with time. `--views`: 0 of 12 instants drawn twice, 5 ms apart on
+  an undeclared millisecond clock, differ.
+- **Transparency prints as the opaque picture faded by its alpha.** Flat
+  colours at 25% and 50% alpha against the opaque print times alpha: worst
+  **0.5/255** (43.8/255 on v0.2.0's code). A solid logo on transparency: no
+  pixel inside it paler than solid, none printed outside it.
+- **The host's GL state comes back as it went in**, after each of the eleven
+  draws `--glstate` makes.
+- **A constructor takes about 0.02 ms**, the first in a process included, and
+  touches no disk; a log folder with quotes in its path is made and logged to.
+- **The CPU print still matches the GPU** after the cover pass: `--cpu` gives
+  the same bounds as below.
 - **The render cost**, by `--bench` (60 frames after a 20-frame warm-up,
   `glFinish` on both sides):
 
   | | ms/frame | % of a 60fps frame |
   | --- | --- | --- |
-  | 1280×720 | 0.147 | 0.9% |
-  | 1920×1080 | 0.232 | 1.4% |
-  | 2560×1440 | 0.342 | 2.1% |
-  | 3840×2160 | 0.501 | 3.0% |
+  | 1280×720 | 0.183 | 1.1% |
+  | 1920×1080 | 0.212 | 1.3% |
+  | 2560×1440 | 0.287 | 1.7% |
+  | 3840×2160 | 0.657 | 3.9% |
 
-  Two passes and no feedback, so it is cheap — about a fifth of tinsel at 4K.
+  Three draws at picture size and no feedback, so it is still cheap; the cover
+  pass is about 0.1 ms of the 4K figure. The bench is noisy: another run the
+  same day had 1080p at 0.162 and 4K at 0.663. v0.2.0 measured 0.147, 0.232,
+  0.342 and 0.501.
 
 **The OpenFX build, verified 2026-10-03 on the same machine:**
 
 - **It agrees with the GPU.** `rztest --cpu`, and separately the real
   `Rosette.ofx.bundle` through `ofxprobe` (a CPU OpenFX test host) on the same
   card — the two give identical numbers, so the marshalling adds nothing. Over
-  16 cases (the defaults at 640×360 and 1920×1080, all six presets half a
-  second in, seven settings across every control group, a soft alpha ramp at
-  half Mix): at most **0.77%** of pixels differ at all, at most **0.0135%** by
-  more than one step, mean at most **0.0021/255**. The control case — Screen
-  0.46 against 0.48 — differs in **70%** of pixels, mean **41.7/255**. The
-  pixels beyond one step are the cell-boundary trap above.
+  17 cases (the defaults at 640×360 and 1920×1080 and with the black plate
+  0.012 px out of register, all six presets half a second in, seven settings
+  across every control group, a soft alpha ramp at half Mix): at most
+  **0.77%** of pixels differ at all, at most **0.0135%** by more than one step,
+  mean at most **0.0021/255**. The control case — Screen 0.46 against 0.47 —
+  differs in **70%** of pixels, 68.7% by more than one step, mean
+  **41.27/255**. The pixels beyond one step are the cell-boundary trap above.
 - **Frames are independent of render order.** Frame 37 of a wandering press,
   alone, after 0–36, and after 60, 5 and 0 in one instance: byte-identical.
 - **Mix 0 is an identity**, declared to the host and exact when rendered.
@@ -572,7 +746,14 @@ on a moving sequence, on a still and under `--quirks fusion`.
   `OfxGetPlugin`, names its own binary, ad-hoc signs, is the copy a host
   actually loads, renders, and applies a preset.
 
-**Verified in a real host, once — 2026-09-21, win-lab** (an x64 Windows 11 Pro
+**Verified in Arena on macOS — 2026-11-28:** v0.2.1, a local build, in
+Resolume Arena 7.29 on the same M4 Max, driven through Arena's REST API. All
+nine presets are listed in Arena's preset menu, and each recalls exactly. That
+is what the run checked: the presets.
+
+**Windows, v0.2.1:** WINDOWS_PENDING
+
+**Verified in a real host on Windows — 2026-09-21, win-lab** (an x64 Windows 11 Pro
 VM with **no GPU**: OpenGL is Mesa llvmpipe dropped in beside Arena; Resolume
 Arena 7.27.1, build 15990):
 
@@ -604,22 +785,23 @@ macOS-only.
 
 **Assumed, or not yet done:**
 
-- **Never run on a GPU in Resolume, and never instantiated in Arena on macOS.**
-  The one host run was llvmpipe on Windows; everything measured above was
-  compiled, rendered and measured offline against the real plugin class in a
-  headless CGL context. Arena drew an inspector for the plugin, but nothing in
-  it was checked beyond its appearing, so how the parameters *present* — 49 of
-  them in six groups, five colour triples that should show as swatches — is
-  still untested.
+- **In Arena on macOS only the preset menu has been checked.** Everything
+  measured above was compiled, rendered and measured offline against the real
+  plugin class in a headless CGL context; the Arena 7.29 run on macOS checked
+  the presets, and the Windows run was llvmpipe. Arena drew an inspector for
+  the plugin on Windows, but nothing in it was checked beyond its appearing,
+  so how the parameters *present* — 49 of them in six groups, five colour
+  triples that should show as swatches — is still untested.
 - **The clock unit inside Arena is unconfirmed.** The frame-60 line that would
   name it was never logged during the run; see the trap above for why, and the
   open question below for what it would take to settle.
 - **No real audio reached the plugin in Arena**, so the audio paths are still
   only exercised by the harness's synthetic spectra, and Resolume's 64-bin
   mapping is still assumed (below).
-- **No long session, no composition save or reload and no preset recall** were
-  exercised in the host, and nothing was tested against a Windows Resolume
-  licence beyond what the running copy provides.
+- **No long session and no composition save or reload** were exercised in a
+  host, and nothing was tested against a Windows Resolume licence beyond what
+  the running copy provides. Preset recall has been, through Arena's own menu
+  on macOS (above).
 - CI has run and passed on GitHub — macOS and x64 Windows both — and so has the
   release workflow. Neither of those Windows builds has been put in front of
   Arena; the DLL that ran there was the hand-built one.

@@ -41,13 +41,24 @@ separation.
 - The GPU against the OpenFX build's CPU print: `./build/rztest --cpu` (needs a
   GPU; `RZTEST_RENDERER=software` shows what CI sees, which is a skip)
 - The audio path: `./build/rztest --audio`
+- Transparency prints as the opaque picture would, faded by its alpha: `./build/rztest --alpha`
+- The host's GL state comes back as it was handed over: `./build/rztest --glstate`
+- A constructor takes microseconds, the first one too: `./build/rztest --ctor`
+  (a timing, so verify.sh runs it and ctest does not)
+- Both draws of an instant match, on the wall clock too: `./build/rztest --views` (real time)
+- Draw every frame N times at one host time, as Resolume does: add `--repeat N`
+  to a render (verify.sh's "repeat draws" step compares 1, 3 and 12)
 - Preset 1 IS the constructor's defaults: `./build/rztest --defaults`
-- Presets survive every host behaviour: `./build/rztest --presets`
+- Presets survive every host behaviour, Arena's own recall included: `./build/rztest --presets`
 - No name over 16 characters: `./build/rztest --names`
 - No dead controls: `python3 tools/sweep.py` (`--size WxH`, `--jobs N`)
 - Preset rows the right width and kind: `python3 tools/check_presets.py`
+- Resolume's preset menu is current: `python3 tools/arena_presets_table.py --check`
+  (verify.sh's "Arena presets" step, which also checks the XML)
 - The browser demo still runs the plugin's GLSL: `python3 demo/tools/check_shaders.py`
-- Render cost: `./build/rztest --bench` (0.23 ms/frame at 1080p, 0.50 at 4K)
+- Render cost: `./build/rztest --bench` (0.21 ms/frame at 1080p, 0.66 at 4K; noisy)
+- ctest runs 14 of the suites; verify.sh runs 16, plus "repeat draws", "log
+  folder" and "Arena presets"
 
 ## Notes
 - **A dot's shape and a dot's area are separate questions.** The shape is a
@@ -67,10 +78,22 @@ separation.
 - The spot functions exist **twice** — `Screen.cpp` and `kSpotLibrary` in
   `Shaders.cpp` — and every mirrored line is marked `//= mirrored` on both
   sides. Change one, change both, run `--spot`.
-- **The print pass exists twice too**: `kPrintMain`/`kSeparateShader` in
-  `Shaders.cpp` and `Print.cpp`, the OpenFX build's CPU render. `Print.cpp`
-  marks every line it copies; the GLSL is not marked, because demo/plugin.js
-  must match it character for character. Change one, change both, run `--cpu`.
+- **The print pass exists twice too**: `kPrintMain`/`kSeparateShader`/
+  `kCoverShader` in `Shaders.cpp` and `Print.cpp`, the OpenFX build's CPU
+  render. `Print.cpp` marks every line it copies; the GLSL is not marked,
+  because demo/plugin.js must match it character for character. Change one,
+  change both, run `--cpu`.
+- **Three passes: separate, cover, print.** The plates hold ink × alpha; the
+  cover pass mipmaps the picture's alpha into an R16F buffer, and the print
+  divides each cell's ink by the cell's mean alpha. Without that, transparency
+  thins the ink and the print then fades it again (`--alpha`). `Print.cpp`
+  carries the cover plane too, so the OpenFX build has the same fix.
+- **Resolume draws each instant two or three times** (preview, output,
+  thumbnails) with SetTime repeating. A draw whose host time has not moved
+  prints again from the last counted draw's state and advances nothing; more
+  than 8 in a row is a stopped clock and counts again. The audio one-pole's
+  coefficient is 0 when dt is 0: only the first frame after a start or a
+  Reset() snaps (`--repeat`, `--audio`, `--views`).
 - `Print.cpp` also mirrors **the GPU's own sampling**, measured on the M4:
   the RGBA16F target rounds toward zero, the mip chain has two paths, sampler
   weights are 1/256 and the trilinear blend is in 64ths of a half-float LOD.
@@ -96,6 +119,18 @@ separation.
 - Every `ffglex::Scoped*` binding **clears to 0** on scope exit rather than
   restoring, and `FFGLFBO::Initialise` sizes its texture under one — so
   allocate buffers before binding anything.
+- **Interleaved `ScopedSamplerActivation`/`Scoped2DTextureBinding` are only
+  right for two texture units.** With three or more, unit 1 stays bound after
+  the frame. The print pass binds four through `UnitTexture` (Rosette.cpp),
+  which unbinds its own unit; `--glstate` holds it.
+- `PassBuffer::Clear` runs mid-frame (first frame and every resize), so it puts
+  back the host's draw and read framebuffers, viewport and clear colour.
+- **The constructor touches no disk.** Arena 7.29 tears one instance down on
+  another thread while it constructs the next, so a slow constructor is a race.
+  The log folder is made with mkdir(2) on the first line logged, never by a
+  shell (a quote in the path broke `mkdir -p '…'`). `--ctor` and verify.sh's
+  "log folder" step hold it. The one exception is the preset installer below,
+  once per process and only inside Arena or Avenue.
 - `ffglex::FFGLFBO::Release()` leaks the colour texture; `PassBuffer::Destroy()`
   deletes it first.
 - `FFGLScopedFBOBinding.h` is **not** in `FFGLSDK.h`; include it by hand.
@@ -111,6 +146,30 @@ separation.
   from a file-scope constructor nothing references by name.
 - **Presets are an OVERRIDE, not a write** — Resolume does not consume value
   events. `Effective()` is the one place that reads them.
+- **Resolume's own preset menu** gets nine presets: the six rows of
+  `source/Presets.h`, which set Preset as well as all 32 controls a row covers,
+  and three Arena-only ones in `presets/arena-extra.json`, which set Preset to
+  Custom. `presets/arena.json` is GENERATED from those two by
+  `tools/arena_presets_table.py`; never edit it by hand. To change a preset:
+  edit `Presets.h` or `arena-extra.json`, run `python3 tools/arena_presets_table.py`,
+  then `arena_presets.py build .` from `stoatworks-backend/resolume-presets`
+  (the XML under `presets/arena/`, committed), then reconfigure CMake (the XML
+  is read at configure time). A new control or option needs the schema
+  re-harvested from Arena (`arena_presets.py harvest .`). verify.sh's "Arena
+  presets" step checks both files are current (`ARENA_PRESETS_KIT` points it at
+  the kit; without one the XML half says skipped).
+- `source/ArenaPresets.{h,cpp}` and `cmake/ArenaPresets.cmake` are vendored from
+  `stoatworks-backend/resolume-presets`: fix the master and re-run its
+  `sync.sh`. The plugin writes the presets into
+  `Documents/Resolume Arena/Presets/Video Effects/SW Rosette/` on first load,
+  replaces only a preset it wrote and nobody edited, keeps a deleted one
+  deleted, and keeps its ledger in `Stoatworks/arena-presets/` under
+  Application Support (`%APPDATA%` on Windows), as `RZ01-arena.txt`.
+  `STOATWORKS_ARENA_PRESETS=off` turns it off.
+- Arena recalls a preset by pushing every control in parameter order with
+  Preset LAST. That is why a factory row sets all 32 controls and Preset, not
+  Preset alone: the last write decides, and the sliders underneath match it.
+  `--presets` has a case for that order.
 - macOS build must be universal. Verify with `lipo`, never the build log.
 - FFGL id is `RZ01`; the host-facing name is `SW Rosette`.
 - OpenFX identifier is `com.stoatworks.rosette`, label `Rosette`, group
@@ -131,10 +190,12 @@ separation.
   7.27.1 on win-lab (no GPU — Mesa llvmpipe), and `oxbow selftest` gave
   **120 frames, gl error 0x0, PASS**. `AGENTS.md` has what that does and does
   not prove, and the two Windows traps.
+- v0.2.1: WINDOWS_PENDING
 
 ## Not done yet
-- Never run on a GPU in Resolume; never instantiated in Arena on macOS. No
-  frame timing on Windows — nothing there was timed.
+- In Arena on macOS only the preset menu has been checked: Arena 7.29 on an
+  M4 Max, a local build, through the REST API, where all nine presets list and
+  recall exactly. No frame timing on Windows — nothing there was timed.
 - The plugin's clock unit inside Arena is unconfirmed (`AGENTS.md`).
 - No user guide.
 - The OpenFX build's one real host is Resolve Studio 21.1 on macOS, as a
@@ -154,7 +215,7 @@ separation.
 ## Browser demo
 
 `demo/` is the page at **rosette-demo.stoatworks-labs.com**: the plugin's own
-two shaders, copied across unedited, plus a hand port of `Controls.cpp`,
+three shaders, copied across unedited, plus a hand port of `Controls.cpp`,
 `Screen.cpp`'s threshold ranking, `Press.cpp`'s wander and the six preset rows.
 The kit in `demo/vendor/` is vendored from
 `infrastructure/stoatworks-backend/resolume-demo/` by its `sync.sh` — fix a kit
@@ -165,6 +226,9 @@ rather than by status code. `AGENTS.md` has what the page leaves out and why.
 ## Diagnostics
 
 `source/Diag.{h,cpp}` — log file only, no crash handler (this runs inside
-Resolume).
+Resolume). The constructor only asks for the log; the folder is made, and
+`plugin loaded build=…` written, with the first line logged (InitGL's GL
+line, or the preset installer's on a first load in Resolume).
+`ROSETTE_LOG_DIR` overrides the folder.
 
     ~/Library/Logs/rosette/rosette.YYYY-MM-DD.log

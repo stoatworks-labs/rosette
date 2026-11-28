@@ -6,13 +6,13 @@
     The print pass, on the CPU. What the OpenFX build renders with, and what
     `rztest --cpu` holds against the GPU.
 
-    The FFGL build prints on the GPU in two passes (Shaders.h): separate into
-    a mipmapped CMYK buffer, with the picture's alpha mipmapped beside it,
-    then screen four lattices over it. An OpenFX host hands over a CPU buffer
-    instead, so the per-pixel half of that -- and only that -- is written a
-    second time here, mirrored line for line from the GLSL and marked
-    `//= mirrored` on both sides. Everything that is not
-    per-pixel is shared rather than mirrored: the separation, the dot-gain
+    The FFGL build prints on the GPU in three passes (Shaders.h): separate
+    into a mipmapped CMYK buffer, mipmap the picture's alpha beside it (the
+    cover), then screen four lattices over them. An OpenFX host hands over a
+    CPU buffer instead, so the per-pixel half of that -- and only that -- is
+    written a second time here, mirrored line for line from the GLSL and
+    marked `//= mirrored` on both sides. Everything that is not per-pixel is
+    shared rather than mirrored: the separation, the dot-gain
     curve, the ink model and the spot functions are the functions in
     Separation.cpp and Screen.cpp that the GLSL already mirrors, and the
     conversion from controls to what the shaders are told is `Configure()`,
@@ -63,7 +63,7 @@
 namespace rosette::print
 {
 
-/// The controls the two passes read, as host values: 0..1 for every ranged
+/// The controls the passes read, as host values: 0..1 for every ranged
 /// control, the element index for Dot Shape and Solo, 0 or 1 for the plate
 /// switches -- the same values Presets.h holds. The FFGL plugin fills this
 /// from `Rosette::Effective()`, the OpenFX plugin from its parameters at the

@@ -3,7 +3,7 @@
 /**
     The passes, as GLSL source.
 
-    Two fragment shaders and one vertex shader, in the order they run:
+    Three fragment shaders and one vertex shader, in the order they run:
 
     1. **separate**  picture size, mipmapped. RGB to CMYK per pixel, with
                      the black generation and the total ink limit, weighted
