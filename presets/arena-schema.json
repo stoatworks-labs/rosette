@@ -1,0 +1,374 @@
+{
+  "SW Rosette": {
+    "uid": "RZ01",
+    "kind": "effect",
+    "harvested_from": "Arena 7.29.0",
+    "params": [
+      {
+        "name": "Opacity",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "drywet": true
+      },
+      {
+        "name": "Black Generation",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0
+      },
+      {
+        "name": "Total Ink",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Screen",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.46000000834465027
+      },
+      {
+        "name": "Dot Shape",
+        "type": "choice",
+        "options": [
+          "Round",
+          "Elliptical",
+          "Square",
+          "Line"
+        ],
+        "default": "Round",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Dot Gain",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.375
+      },
+      {
+        "name": "Ink Spread",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.10000000149011612
+      },
+      {
+        "name": "Angle C",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.08333300054073334
+      },
+      {
+        "name": "Angle M",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.41666701436042786
+      },
+      {
+        "name": "Angle Y",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Angle K",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.25
+      },
+      {
+        "name": "Register C X",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Register C Y",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Register M X",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Register M Y",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Register Y X",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Register Y Y",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Register K X",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Register K Y",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Press Wander",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Wander Speed",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.4000000059604645
+      },
+      {
+        "name": "Audio",
+        "type": "choice",
+        "options": [
+          "Local",
+          "Composition",
+          "External"
+        ],
+        "default": "Composition",
+        "values": [
+          2.0,
+          0.0,
+          1.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Audio Drive",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Ink C Red",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Ink C Green",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.6800000071525574
+      },
+      {
+        "name": "Ink C Blue",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.9399999976158142
+      },
+      {
+        "name": "Ink M Red",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.9300000071525574
+      },
+      {
+        "name": "Ink M Green",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Ink M Blue",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.550000011920929
+      },
+      {
+        "name": "Ink Y Red",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0
+      },
+      {
+        "name": "Ink Y Green",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.949999988079071
+      },
+      {
+        "name": "Ink Y Blue",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Ink K Red",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.14000000059604645
+      },
+      {
+        "name": "Ink K Green",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.11999999731779099
+      },
+      {
+        "name": "Ink K Blue",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.12999999523162842
+      },
+      {
+        "name": "Paper Red",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0
+      },
+      {
+        "name": "Paper Green",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0
+      },
+      {
+        "name": "Paper Blue",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0
+      },
+      {
+        "name": "Ink Density",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.6669999957084656
+      },
+      {
+        "name": "Plate C",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "name": "Plate M",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "name": "Plate Y",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "name": "Plate K",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "name": "Solo",
+        "type": "choice",
+        "options": [
+          "Off",
+          "Cyan",
+          "Magenta",
+          "Yellow",
+          "Black"
+        ],
+        "default": "Off",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Mix",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0
+      },
+      {
+        "name": "Preset",
+        "type": "choice",
+        "options": [
+          "Custom",
+          "Offset Litho",
+          "Newspaper",
+          "Riso 2-Colour",
+          "Silkscreen",
+          "Moire",
+          "Drifting Press"
+        ],
+        "default": "Custom",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0,
+          6.0
+        ],
+        "default_value": 0.0
+      }
+    ]
+  }
+}

@@ -310,12 +310,13 @@ public:
 
 		for( int y = first; y < last; ++y )
 		{
-			float* row = level.texels.data() + static_cast< size_t >( y ) * static_cast< size_t >( level.width ) * 4;
+			float* row   = level.texels.data() + static_cast< size_t >( y ) * static_cast< size_t >( level.width ) * 4;
+			float* cover = level.cover.data() + static_cast< size_t >( y ) * static_cast< size_t >( level.width );
 			for( int x = 0; x < level.width; ++x )
 			{
 				float rgba[ 4 ];
 				readPixel< PIX, nComponents, maxValue >( src, bounds.x1 + x, bounds.y1 + y, premult, rgba );
-				print::SeparateTexel( rgba, set, row + static_cast< size_t >( x ) * 4 );
+				print::SeparateTexel( rgba, set, row + static_cast< size_t >( x ) * 4, cover[ x ] );
 			}
 		}
 	}

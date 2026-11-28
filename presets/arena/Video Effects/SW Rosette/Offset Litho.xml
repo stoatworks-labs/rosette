@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<Preset name="Offset Litho" uniqueId="RZ01" className="SW Rosette">
+  <versionInfo name="Resolume Arena" majorVersion="7" minorVersion="29" microVersion="0" revision="33052"/>
+  <RenderPass name="SW Rosette" type="DryWetEffect" uniqueTypeId="RZ01" uniqueId="6956263818393" baseType="DryWetEffect">
+    <Params name="Params">
+    </Params>
+    <RenderPass name="SW Rosette" type="FFGLEffect" uniqueTypeId="RZ01" uniqueId="6741810779114" baseType="Effect" dwType="Effect">
+      <Params name="Params">
+        <ParamRange name="Black Generation" T="DOUBLE" default="1" value="1">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Total Ink" T="DOUBLE" default="0.5" value="0.5">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Screen" T="DOUBLE" default="0.46000000834465027" value="0.46">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamChoice name="Dot Shape" T="FLOAT" default="0" value="0" storeChoices="0"/>
+        <ParamRange name="Dot Gain" T="DOUBLE" default="0.375" value="0.375">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Ink Spread" T="DOUBLE" default="0.10000000149011612" value="0.1">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Angle C" T="DOUBLE" default="0.08333300054073334" value="0.083333">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Angle M" T="DOUBLE" default="0.41666701436042786" value="0.416667">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Angle Y" T="DOUBLE" default="0" value="0">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Angle K" T="DOUBLE" default="0.25" value="0.25">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Press Wander" T="DOUBLE" default="0" value="0">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Wander Speed" T="DOUBLE" default="0.4000000059604645" value="0.4">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Ink C Red" T="DOUBLE" default="0" value="0">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Ink C Green" T="DOUBLE" default="0.6800000071525574" value="0.68">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Ink C Blue" T="DOUBLE" default="0.9399999976158142" value="0.94">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Ink M Red" T="DOUBLE" default="0.9300000071525574" value="0.93">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Ink M Green" T="DOUBLE" default="0" value="0">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Ink M Blue" T="DOUBLE" default="0.550000011920929" value="0.55">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Ink Y Red" T="DOUBLE" default="1" value="1">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Ink Y Green" T="DOUBLE" default="0.949999988079071" value="0.95">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Ink Y Blue" T="DOUBLE" default="0" value="0">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Ink K Red" T="DOUBLE" default="0.14000000059604645" value="0.14">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Ink K Green" T="DOUBLE" default="0.11999999731779099" value="0.12">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Ink K Blue" T="DOUBLE" default="0.12999999523162842" value="0.13">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Paper Red" T="DOUBLE" default="1" value="1">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Paper Green" T="DOUBLE" default="1" value="1">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Paper Blue" T="DOUBLE" default="1" value="1">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Ink Density" T="DOUBLE" default="0.6669999957084656" value="0.667">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <Param name="Plate C" T="BOOL" default="1" value="1"/>
+        <Param name="Plate M" T="BOOL" default="1" value="1"/>
+        <Param name="Plate Y" T="BOOL" default="1" value="1"/>
+        <Param name="Plate K" T="BOOL" default="1" value="1"/>
+        <ParamChoice name="Preset" T="FLOAT" default="0" value="1" storeChoices="0"/>
+      </Params>
+      <FFGLPlugin name="FFGLPlugin" uniqueId="RZ01"/>
+    </RenderPass>
+  </RenderPass>
+</Preset>

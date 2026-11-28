@@ -20,7 +20,16 @@
         rztest --overprint              two solids multiply as the ink colours predict
         rztest --identity               a flat colour comes back as its CMYK round trip
         rztest --audio                  silence leaves the press alone; a beat kicks it
+        rztest --alpha                  transparency prints as the opaque picture would,
+                                        faded by its alpha and by nothing else
         rztest --cpu                    the GPU and the OpenFX build's CPU print agree
+        rztest --glstate                the host's GL state survives every kind of draw
+        rztest --ctor                   constructing the plugin takes microseconds
+        rztest --views                  every view of one instant is the same picture,
+                                        on the wall clock too (runs in real time)
+        rztest --repeat 3 --out f.png   every frame drawn three times at the same host
+                                        time, as Resolume draws preview, output and
+                                        thumbnails (verify.sh compares it with one)
         rztest --bench                  ms/frame at 720p through 4K
         rztest --pipe                   raw frames in, raw frames out
 
@@ -55,11 +64,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <map>
 #include <queue>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -446,11 +457,17 @@ enum class AudioFeed
 /// Drive the plugin's clock. Synthetic, and it has to be: left to the wall
 /// clock the harness renders a hundred frames in a few milliseconds, so no
 /// time passes, the press never wanders, and no two runs match.
+void feedAudio( Rosette& plugin, double seconds, AudioFeed feed );
+
 void driveClock( Rosette& plugin, double seconds, AudioFeed feed )
 {
 	plugin.SetClockScaleForTest( 1.0 );//seconds, said out loud rather than inferred
 	plugin.SetTime( seconds );
+	feedAudio( plugin, seconds, feed );
+}
 
+void feedAudio( Rosette& plugin, double seconds, AudioFeed feed )
+{
 	//A synthetic spectrum, written the way the host writes one: one value per
 	//element of the Audio buffer. Bass-heavy like programme material, with a
 	//ripple so neighbouring bins differ, and a hit every half second so the
@@ -482,6 +499,10 @@ struct Rig
 	FFGLTextureStruct* inputs[ 1 ] = { nullptr };
 	ProcessOpenGLStruct process    = {};
 	bool ready                     = false;
+
+	/// Draws per frame, all at the same host time: Resolume draws every
+	/// instant two or more times (preview, output, thumbnails). `--repeat N`.
+	int repeat = 1;
 
 	bool Init( int w, int h )
 	{
@@ -537,11 +558,20 @@ struct Rig
 	bool Render( int frame, double fps, AudioFeed feed )
 	{
 		driveClock( plugin, static_cast< double >( frame ) / fps, feed );
-		glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
-		glViewport( 0, 0, width, height );
-		glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
-		glClear( GL_COLOR_BUFFER_BIT );
-		return plugin.ProcessOpenGL( &process ) == FF_SUCCESS;
+		for( int draw = 0; draw < repeat; ++draw )
+		{
+			//The host's own SetTime, restated before every draw of the instant
+			//as Resolume restates it: the same time each time.
+			if( draw > 0 )
+				plugin.SetTime( static_cast< double >( frame ) / fps );
+			glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
+			glViewport( 0, 0, width, height );
+			glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
+			glClear( GL_COLOR_BUFFER_BIT );
+			if( plugin.ProcessOpenGL( &process ) != FF_SUCCESS )
+				return false;
+		}
+		return true;
 	}
 
 	bool RenderFrames( int frames, double fps, AudioFeed feed )
@@ -841,6 +871,69 @@ int runPresetTest()
 			const int after = static_cast< int >( std::lround( plugin.GetFloatParameter( Rosette::PT_PRESET ) ) );
 			Check( after == 0 && std::fabs( plugin.Effective( covered[ 2 ] ) - moved ) < 1e-6f,
 			       std::string( host.name ) + ": " + presets::kPresets[ preset - 1 ].name );
+		}
+	}
+
+	//-----------------------------------------------------------------------
+	// Arena recalling one of its OWN presets on a rendering layer: every
+	// control pushed in parameter order, Preset LAST. So the covered controls
+	// arrive while whatever was active before is still active, and a moved
+	// one drops it to Custom -- before the recalled Preset arrives. Because a
+	// preset here is an override read at render time rather than a write, the
+	// Preset that arrives last decides, whatever happened on the way: the
+	// recall ends on the recalled row (or on Custom with the recalled
+	// sliders), from any starting state. Registration, Solo and Mix are the
+	// recalled values in every case.
+	//-----------------------------------------------------------------------
+	{
+		//What an Arena preset saved off this plugin holds: every control, at
+		//values unlike the defaults, and a Preset element.
+		auto recalledValue = []( unsigned int id ) {
+			switch( id )
+			{
+			case Rosette::PT_DOT_SHAPE: return 3.0f;
+			case Rosette::PT_SOLO: return 2.0f;
+			case Rosette::PT_PLATE_C: case Rosette::PT_PLATE_M: case Rosette::PT_PLATE_Y: case Rosette::PT_PLATE_K: return 0.0f;
+			default: return 0.25f + 0.5f * static_cast< float >( id % 7 ) / 7.0f;
+			}
+		};
+		struct Recall
+		{
+			const char* name;
+			int from;///< what the layer showed before: 0 Custom, else a row
+			bool edited;///< an operator had moved a covered slider first
+			int to;  ///< the Preset element the Arena preset holds
+		};
+		const Recall recalls[] = {
+			{ "Custom -> Newspaper", 0, false, 2 },
+			{ "Riso -> Newspaper", 3, false, 2 },
+			{ "Newspaper -> Newspaper", 2, false, 2 },
+			{ "Newspaper, edited -> Newspaper", 2, true, 2 },
+			{ "Riso -> Custom", 3, false, 0 },
+			{ "Custom -> Custom", 0, false, 0 },
+		};
+		for( const Recall& r : recalls )
+		{
+			Rosette plugin;
+			plugin.SetFloatParameter( Rosette::PT_PRESET, static_cast< float >( r.from ) );
+			if( r.edited )
+				plugin.SetFloatParameter( Rosette::PT_SCREEN, 0.9f );
+
+			for( unsigned int id = 0; id < Rosette::PT_PRESET; ++id )
+				if( id != Rosette::PT_AUDIO )
+					plugin.SetFloatParameter( id, recalledValue( id ) );
+			plugin.SetFloatParameter( Rosette::PT_PRESET, static_cast< float >( r.to ) );
+
+			const int shows = static_cast< int >( std::lround( plugin.GetFloatParameter( Rosette::PT_PRESET ) ) );
+			bool ok         = shows == r.to;
+			for( int j = 0; j < coveredCount; ++j )
+			{
+				const float want = r.to > 0 ? presets::kPresets[ r.to - 1 ].v[ j ] : recalledValue( covered[ j ] );
+				ok               = ok && std::fabs( plugin.Effective( covered[ j ] ) - want ) <= 1e-6f;
+			}
+			for( unsigned int id : { Rosette::PT_REG_C_X, Rosette::PT_REG_K_Y, Rosette::PT_SOLO, Rosette::PT_MIX } )
+				ok = ok && plugin.Effective( id ) == recalledValue( id );
+			Check( ok, std::string( "Arena recall, Preset last: " ) + r.name + " renders " + ( r.to > 0 ? presets::kPresets[ r.to - 1 ].name : "the recalled sliders" ) );
 		}
 	}
 
@@ -1546,6 +1639,198 @@ int runAudio()
 		return 1;
 	Check( furthest > 2.0 && onsets >= 3 && onsets <= 6, fmt( "beats at full drive: plates thrown %.2f px, %.0f onsets in two seconds", furthest, static_cast< double >( onsets ) ) );
 
+	//No time passed is no release. Resolume draws every instant two or more
+	//times with SetTime repeating, so a draw can arrive with dt == 0, and a
+	//one-pole that treats dt == 0 as "snap" wipes the kick to nothing before
+	//the output is drawn and drops the normalising peak to the level. Asked of
+	//the analyser directly, so this holds Audio.cpp on its own: the plugin's
+	//repeat guard keeps such draws from reaching it, and would hide the bug
+	//from a render. Only the first frame may snap.
+	{
+		const audio::Settings settings;
+		float quiet[ audio::kBins ], hit[ audio::kBins ];
+		for( int i = 0; i < audio::kBins; ++i )
+		{
+			quiet[ i ] = 0.02f;
+			hit[ i ]   = 0.8f;
+		}
+		const float frame = 1.0f / 60.0f;
+
+		audio::Analyser first;
+		first.Update( hit, audio::kBins, 0.0f, settings );
+		Check( first.Level() == 1.0f, fmt( "the first frame snaps to what it hears: level %.3f", first.Level() ) );
+
+		audio::Analyser a;
+		a.Update( quiet, audio::kBins, 0.0f, settings );
+		for( int f = 0; f < 30; ++f )
+			a.Update( quiet, audio::kBins, frame, settings );
+		a.Update( hit, audio::kBins, frame, settings );
+		const bool fired = a.Fired();
+		const float kick = a.Kick();
+		for( int r = 0; r < 3; ++r )
+			a.Update( hit, audio::kBins, 0.0f, settings );
+		Check( fired && kick > 0.5f && a.Kick() == kick,
+		       fmt( "no time passed releases nothing: the kick is %.3f, and %.3f after three updates with dt = 0", kick, a.Kick() ) );
+		a.Update( hit, audio::kBins, frame, settings );
+		Check( a.Kick() < kick && a.Kick() > 0.8f * kick, fmt( "and a frame that took time still releases: %.3f -> %.3f", kick, a.Kick() ) );
+
+		//The level is normalised against a slow peak, so half a second of a
+		//quieter passage reads below full scale. A dt == 0 that snapped the
+		//peak down to the level would read it as full scale again -- the
+		//plates shaking at full Audio Drive to anything at all.
+		float softer[ audio::kBins ];
+		for( float& bin : softer )
+			bin = 0.3f;
+		for( int f = 0; f < 30; ++f )
+			a.Update( softer, audio::kBins, frame, settings );
+		const float level = a.Level();
+		for( int r = 0; r < 3; ++r )
+			a.Update( softer, audio::kBins, 0.0f, settings );
+		Check( level < 0.9f && a.Level() == level,
+		       fmt( "nor moves the normalised level: %.3f after a quieter half second, %.3f after three with dt = 0", level, a.Level() ) );
+	}
+
+	std::printf( "\n  %s\n", failures == 0 ? "PASS" : "FAIL" );
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
+// --alpha
+//
+// An effect's input and output are PREMULTIPLIED in Resolume. The print
+// exists where the picture does -- inside its alpha, nothing outside -- so a
+// picture with transparency must print as the opaque picture would, faded by
+// its own alpha and nothing else. The plates hold ink times alpha, and the
+// print pass used to read a cell's mean of that as the ink itself: the ink
+// was thinned by the alpha and then the print faded by it again. A 50% black
+// shadow printed as pale dots on paper at 50%, brightening whatever was under
+// it, and a solid logo on transparency printed a dotted rim inside its edge,
+// where every cell's mean was diluted by the clear pixels beside it.
+//---------------------------------------------------------------------------
+Image premultipliedField( int width, int height, float r, float g, float b, unsigned char alpha )
+{
+	Image image( static_cast< size_t >( width ) * height * 4 );
+	const float a = static_cast< float >( alpha ) / 255.0f;
+	for( size_t i = 0; i < image.size(); i += 4 )
+	{
+		image[ i + 0 ] = toByte( r * a );
+		image[ i + 1 ] = toByte( g * a );
+		image[ i + 2 ] = toByte( b * a );
+		image[ i + 3 ] = alpha;
+	}
+	return image;
+}
+
+int runAlpha()
+{
+	std::printf( "a picture with transparency prints as the opaque one would, faded by its alpha\n\n" );
+
+	constexpr int width = 320, height = 180;
+
+	auto render = [ & ]( const Image& picture, Image& out ) {
+		Rig rig;
+		if( !rig.Init( width, height ) )
+			return false;
+		rig.Upload( picture );
+		if( !rig.RenderFrames( 1, 60.0, AudioFeed::Silence ) )
+			return false;
+		out = rig.Pixels();
+		return true;
+	};
+	auto meanOf = []( const Image& image, int channel ) {
+		double sum = 0.0;
+		for( size_t i = static_cast< size_t >( channel ); i < image.size(); i += 4 )
+			sum += image[ i ];
+		return sum / static_cast< double >( image.size() / 4 );
+	};
+
+	//1. Flat colours at partial alpha. The premultiplied mean must be the
+	//   opaque print's mean times the alpha, to within one 8-bit step, and
+	//   the alpha must come back untouched.
+	struct Colour
+	{
+		const char* name;
+		float r, g, b;
+	};
+	const Colour colours[] = {
+		{ "black", 0.0f, 0.0f, 0.0f },
+		{ "red", 1.0f, 0.0f, 0.0f },
+		{ "mid grey", 0.5f, 0.5f, 0.5f },
+		{ "skin", 0.9f, 0.75f, 0.65f },
+		{ "dark blue", 0.1f, 0.2f, 0.5f },
+	};
+	const unsigned char alphas[] = { 128, 64 };
+
+	for( const Colour& colour : colours )
+	{
+		Image opaque;
+		if( !render( premultipliedField( width, height, colour.r, colour.g, colour.b, 255 ), opaque ) )
+			return 1;
+		for( unsigned char alpha : alphas )
+		{
+			const Image picture = premultipliedField( width, height, colour.r, colour.g, colour.b, alpha );
+			Image out;
+			if( !render( picture, out ) )
+				return 1;
+
+			const double a = static_cast< double >( alpha ) / 255.0;
+			double worst   = 0.0;
+			for( int c = 0; c < 3; ++c )
+				worst = std::max( worst, std::fabs( meanOf( out, c ) - meanOf( opaque, c ) * a ) );
+
+			bool alphaKept = true;
+			for( size_t i = 3; i < out.size(); i += 4 )
+				alphaKept = alphaKept && out[ i ] == alpha;
+
+			char line[ 200 ];
+			std::snprintf( line, sizeof( line ), "%s at %.0f%%: printed %.1f %.1f %.1f, the opaque print times alpha %.1f %.1f %.1f (worst %.2f/255)%s",
+			               colour.name, a * 100.0, meanOf( out, 0 ), meanOf( out, 1 ), meanOf( out, 2 ),
+			               meanOf( opaque, 0 ) * a, meanOf( opaque, 1 ) * a, meanOf( opaque, 2 ) * a, worst,
+			               alphaKept ? "" : ", ALPHA CHANGED" );
+			Check( worst <= 1.0 && alphaKept, line );
+		}
+	}
+
+	//2. A solid logo on transparency: an opaque black square on clear. Every
+	//   pixel inside it must print as solid black ink, right to its edge, and
+	//   every pixel outside it must stay clear.
+	{
+		Image picture( static_cast< size_t >( width ) * height * 4, 0 );
+		const auto inside = []( int x, int y ) { return x >= 80 && x < 240 && y >= 40 && y < 140; };
+		for( int y = 0; y < height; ++y )
+			for( int x = 0; x < width; ++x )
+				if( inside( x, y ) )
+					picture[ ( static_cast< size_t >( y ) * width + x ) * 4 + 3 ] = 255;
+
+		Image solid, out;
+		if( !render( premultipliedField( width, height, 0.0f, 0.0f, 0.0f, 255 ), solid ) || !render( picture, out ) )
+			return 1;
+
+		//What solid black ink prints as: the opaque field is solid everywhere.
+		const int solidGreen = solid[ 1 ];
+		int pale = 0, insideCount = 0, leaked = 0, edgePale = 0;
+		for( int y = 0; y < height; ++y )
+			for( int x = 0; x < width; ++x )
+			{
+				const unsigned char* px = out.data() + ( static_cast< size_t >( y ) * width + x ) * 4;
+				if( inside( x, y ) )
+				{
+					++insideCount;
+					if( std::abs( static_cast< int >( px[ 1 ] ) - solidGreen ) > 2 )
+					{
+						++pale;
+						if( std::min( { x - 80, 239 - x, y - 40, 139 - y } ) < 8 )
+							++edgePale;
+					}
+				}
+				else if( px[ 0 ] | px[ 1 ] | px[ 2 ] | px[ 3 ] )
+					++leaked;
+			}
+		Check( pale == 0, fmt( "a solid logo on transparency prints solid to its edge: %.0f of %.0f pixels inside it paler, %.0f of them within a cell of the edge",
+		                       static_cast< double >( pale ), static_cast< double >( insideCount ), static_cast< double >( edgePale ) ) );
+		Check( leaked == 0, fmt( "and nothing prints outside it: %.0f pixels", static_cast< double >( leaked ) ) );
+	}
+
 	std::printf( "\n  %s\n", failures == 0 ? "PASS" : "FAIL" );
 	return failures == 0 ? 0 : 1;
 }
@@ -1612,7 +1897,7 @@ Image printOnCpu( const print::Settings& settings, const Image& picture, int wid
 	{
 		float rgba[ 4 ];
 		texel( i, rgba );
-		print::SeparateTexel( rgba, settings, plates.levels[ 0 ].texels.data() + i * 4 );
+		print::SeparateTexel( rgba, settings, plates.levels[ 0 ].texels.data() + i * 4, plates.levels[ 0 ].cover[ i ] );
 	}
 	print::BuildMipChain( plates );
 
@@ -1788,6 +2073,321 @@ int runCpu()
 }
 
 //---------------------------------------------------------------------------
+// --glstate: the host's GL state is as the host left it, after every draw.
+//
+// Resolume renders the rest of the composition with whatever it finds, so a
+// binding or a clear colour left behind makes somebody else's effect look
+// broken. The state a host sets for itself -- its framebuffer, its viewport,
+// its clear colour, its blend function, its pixel-store alignment -- is set
+// here to values that are nobody's default, and FFGL's "default state" for
+// the rest (no program, no VAO, every texture unit empty, unit 0 active,
+// blending off). Then every kind of draw is made -- the first frame (which
+// allocates), a steady frame, a repeat draw of the same instant, a new
+// picture size (which reallocates), presets, Solo, Mix, the audio throwing
+// the press -- and the state is compared after each.
+//---------------------------------------------------------------------------
+struct GLSnapshot
+{
+	GLint drawFBO = 0, readFBO = 0, viewport[ 4 ] = {}, program = 0, vao = 0, arrayBuffer = 0;
+	GLint activeTexture = 0, textures[ 8 ] = {}, packAlignment = 0, unpackAlignment = 0;
+	GLint blendSrcRGB = 0, blendDstRGB = 0, blendSrcA = 0, blendDstA = 0, blendEqRGB = 0, blendEqA = 0;
+	GLfloat clear[ 4 ] = {};
+	GLboolean blend = GL_FALSE, scissor = GL_FALSE, depth = GL_FALSE, cull = GL_FALSE;
+	GLboolean colourMask[ 4 ] = {};
+};
+
+GLSnapshot snapshotGL()
+{
+	GLSnapshot s;
+	glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &s.drawFBO );
+	glGetIntegerv( GL_READ_FRAMEBUFFER_BINDING, &s.readFBO );
+	glGetIntegerv( GL_VIEWPORT, s.viewport );
+	glGetIntegerv( GL_CURRENT_PROGRAM, &s.program );
+	glGetIntegerv( GL_VERTEX_ARRAY_BINDING, &s.vao );
+	glGetIntegerv( GL_ARRAY_BUFFER_BINDING, &s.arrayBuffer );
+	glGetIntegerv( GL_ACTIVE_TEXTURE, &s.activeTexture );
+	for( int unit = 0; unit < 8; ++unit )
+	{
+		glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + unit ) );
+		glGetIntegerv( GL_TEXTURE_BINDING_2D, &s.textures[ unit ] );
+	}
+	glActiveTexture( static_cast< GLenum >( s.activeTexture ) );
+	glGetIntegerv( GL_PACK_ALIGNMENT, &s.packAlignment );
+	glGetIntegerv( GL_UNPACK_ALIGNMENT, &s.unpackAlignment );
+	glGetIntegerv( GL_BLEND_SRC_RGB, &s.blendSrcRGB );
+	glGetIntegerv( GL_BLEND_DST_RGB, &s.blendDstRGB );
+	glGetIntegerv( GL_BLEND_SRC_ALPHA, &s.blendSrcA );
+	glGetIntegerv( GL_BLEND_DST_ALPHA, &s.blendDstA );
+	glGetIntegerv( GL_BLEND_EQUATION_RGB, &s.blendEqRGB );
+	glGetIntegerv( GL_BLEND_EQUATION_ALPHA, &s.blendEqA );
+	glGetFloatv( GL_COLOR_CLEAR_VALUE, s.clear );
+	s.blend   = glIsEnabled( GL_BLEND );
+	s.scissor = glIsEnabled( GL_SCISSOR_TEST );
+	s.depth   = glIsEnabled( GL_DEPTH_TEST );
+	s.cull    = glIsEnabled( GL_CULL_FACE );
+	glGetBooleanv( GL_COLOR_WRITEMASK, s.colourMask );
+	return s;
+}
+
+/// Every field that differs, by name, with its value before and after.
+std::vector< std::string > diffGL( const GLSnapshot& a, const GLSnapshot& b )
+{
+	std::vector< std::string > out;
+	auto check = [ &out ]( const std::string& name, double before, double after ) {
+		if( before != after )
+		{
+			char line[ 160 ];
+			std::snprintf( line, sizeof( line ), "%s %g -> %g", name.c_str(), before, after );
+			out.push_back( line );
+		}
+	};
+	check( "draw framebuffer", a.drawFBO, b.drawFBO );
+	check( "read framebuffer", a.readFBO, b.readFBO );
+	for( int i = 0; i < 4; ++i )
+		check( "viewport", a.viewport[ i ], b.viewport[ i ] );
+	check( "program", a.program, b.program );
+	check( "vertex array", a.vao, b.vao );
+	check( "array buffer", a.arrayBuffer, b.arrayBuffer );
+	check( "active texture unit", a.activeTexture - GL_TEXTURE0, b.activeTexture - GL_TEXTURE0 );
+	for( int unit = 0; unit < 8; ++unit )
+		check( "texture on unit " + std::to_string( unit ), a.textures[ unit ], b.textures[ unit ] );
+	check( "pack alignment", a.packAlignment, b.packAlignment );
+	check( "unpack alignment", a.unpackAlignment, b.unpackAlignment );
+	check( "blend src rgb", a.blendSrcRGB, b.blendSrcRGB );
+	check( "blend dst rgb", a.blendDstRGB, b.blendDstRGB );
+	check( "blend src alpha", a.blendSrcA, b.blendSrcA );
+	check( "blend dst alpha", a.blendDstA, b.blendDstA );
+	check( "blend equation rgb", a.blendEqRGB, b.blendEqRGB );
+	check( "blend equation alpha", a.blendEqA, b.blendEqA );
+	for( int i = 0; i < 4; ++i )
+		check( "clear colour", a.clear[ i ], b.clear[ i ] );
+	check( "blend enabled", a.blend, b.blend );
+	check( "scissor test", a.scissor, b.scissor );
+	check( "depth test", a.depth, b.depth );
+	check( "cull face", a.cull, b.cull );
+	for( int i = 0; i < 4; ++i )
+		check( "colour mask", a.colourMask[ i ], b.colourMask[ i ] );
+	return out;
+}
+
+int runGLState()
+{
+	std::printf( "the host's GL state, as the host left it, after every kind of draw\n\n" );
+
+	constexpr int width = 640, height = 360;
+	Rig rig;
+	if( !rig.Init( width, height ) )
+		return 1;
+	rig.Upload( buildCard( width, height ) );
+
+	//A second picture at another size, so the plates buffer reallocates
+	//mid-run, as it does when a clip of a different resolution is triggered.
+	constexpr int otherWidth = 480, otherHeight = 270;
+	const Image other        = buildCard( otherWidth, otherHeight );
+	const GLuint otherTexture = makeTexture( otherWidth, otherHeight, other.data() );
+
+	//The host's own state: values that are nobody's default, so a plugin that
+	//"restores" by writing the default is caught as surely as one that forgets.
+	auto hostState = [ & ]() {
+		glBindFramebuffer( GL_FRAMEBUFFER, rig.outputFBO );
+		glViewport( 3, 5, width - 7, height - 11 );
+		glClearColor( 0.25f, 0.5f, 0.75f, 0.125f );
+		glDisable( GL_BLEND );
+		glBlendFuncSeparate( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA );
+		glPixelStorei( GL_PACK_ALIGNMENT, 8 );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, 2 );
+		glUseProgram( 0 );
+		glBindVertexArray( 0 );
+		glBindBuffer( GL_ARRAY_BUFFER, 0 );
+		for( int unit = 7; unit >= 0; --unit )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + unit ) );
+			glBindTexture( GL_TEXTURE_2D, 0 );
+		}
+	};
+
+	struct Draw
+	{
+		const char* what;
+		int frame;
+		const char* name;
+		float value;
+		bool otherSize;
+	};
+	const Draw draws[] = {
+		{ "first frame (allocates)", 0, nullptr, 0.0f, false },
+		{ "steady frame", 1, nullptr, 0.0f, false },
+		{ "the same instant again (a repeat draw)", 1, nullptr, 0.0f, false },
+		{ "a new picture size (reallocates)", 2, nullptr, 0.0f, true },
+		{ "steady frame at the new size", 3, nullptr, 0.0f, true },
+		{ "back to the first size", 4, nullptr, 0.0f, false },
+		{ "Preset = Riso 2-Colour", 5, "Preset", 3.0f, false },
+		{ "Solo = Magenta", 6, "Solo", 2.0f, false },
+		{ "Mix = 0.5", 7, "Mix", 0.5f, false },
+		{ "Audio Drive = 1, on a beat", 30, "Audio Drive", 1.0f, false },
+		{ "steady frame", 31, nullptr, 0.0f, false },
+	};
+
+	int bad = 0;
+	for( const Draw& draw : draws )
+	{
+		if( draw.name != nullptr && !rig.Set( draw.name, draw.value ) )
+			return 2;
+		rig.inputStruct.Handle = draw.otherSize ? otherTexture : rig.sourceTexture;
+		rig.inputStruct.Width = rig.inputStruct.HardwareWidth = static_cast< FFUInt32 >( draw.otherSize ? otherWidth : width );
+		rig.inputStruct.Height = rig.inputStruct.HardwareHeight = static_cast< FFUInt32 >( draw.otherSize ? otherHeight : height );
+
+		driveClock( rig.plugin, static_cast< double >( draw.frame ) / 60.0, AudioFeed::Pulses );
+		hostState();
+		const GLSnapshot before = snapshotGL();
+		if( rig.plugin.ProcessOpenGL( &rig.process ) != FF_SUCCESS )
+		{
+			Check( false, std::string( draw.what ) + ": ProcessOpenGL failed" );
+			++bad;
+			continue;
+		}
+		const GLSnapshot after                 = snapshotGL();
+		const std::vector< std::string > leaks = diffGL( before, after );
+		std::string line                       = std::string( draw.what ) + ( leaks.empty() ? ": as the host left it" : ": LEFT CHANGED" );
+		for( const std::string& leak : leaks )
+			line += " [" + leak + "]";
+		Check( leaks.empty(), line );
+		if( !leaks.empty() )
+			++bad;
+	}
+
+	rig.inputStruct.Handle = rig.sourceTexture;
+	glDeleteTextures( 1, &otherTexture );
+
+	std::printf( "\n  %d of %d draws left the host's state as they found it\n",
+	             static_cast< int >( sizeof( draws ) / sizeof( draws[ 0 ] ) ) - bad,
+	             static_cast< int >( sizeof( draws ) / sizeof( draws[ 0 ] ) ) );
+	std::printf( "\n  %s\n", failures == 0 ? "PASS" : "FAIL" );
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
+// --views: every view of one instant is the same picture, on any clock.
+//
+// Resolume draws each instant two or more times -- preview, output,
+// thumbnails -- a few milliseconds apart, with SetTime repeating. Until the
+// plugin has settled what unit the host's clock is in (and in a host where it
+// never settles) it runs on the wall clock, which moves between those draws:
+// with Press Wander on, the preview and the output put the press in different
+// places, and the audio envelopes step on every draw. So this drives a host
+// in real time, as Resolume does: SetTime in milliseconds, its unit NOT
+// declared, a frame every 16.7 ms, and each instant drawn twice, 5 ms apart.
+// Both draws of every instant must be byte-identical.
+//---------------------------------------------------------------------------
+int runViews()
+{
+	std::printf( "every view of one instant is the same picture, on the wall clock too\n\n" );
+
+	constexpr int width = 320, height = 180;
+	constexpr int frames = 12;
+	Rig rig;
+	if( !rig.Init( width, height ) )
+		return 1;
+	rig.Upload( buildCard( width, height ) );
+	rig.Set( "Press Wander", 0.6f );
+	rig.Set( "Wander Speed", 1.0f );
+	rig.Set( "Audio Drive", 1.0f );
+
+	auto draw = [ & ]( double hostMs, double seconds ) {
+		rig.plugin.SetTime( hostMs );
+		feedAudio( rig.plugin, seconds, AudioFeed::Pulses );
+		glBindFramebuffer( GL_FRAMEBUFFER, rig.outputFBO );
+		glViewport( 0, 0, width, height );
+		glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
+		glClear( GL_COLOR_BUFFER_BIT );
+		rig.plugin.ProcessOpenGL( &rig.process );
+		return rig.Pixels();
+	};
+
+	using clock     = std::chrono::steady_clock;
+	const auto start = clock::now();
+	int differing    = 0;
+	size_t worstPixels = 0;
+	for( int frame = 0; frame < frames; ++frame )
+	{
+		const double seconds = static_cast< double >( frame ) / 60.0;
+		std::this_thread::sleep_until( start + std::chrono::microseconds( static_cast< long long >( seconds * 1e6 ) ) );
+		const Image output = draw( seconds * 1000.0, seconds );
+		std::this_thread::sleep_until( start + std::chrono::microseconds( static_cast< long long >( seconds * 1e6 ) + 5000 ) );
+		const Image preview = draw( seconds * 1000.0, seconds );
+
+		size_t pixels = 0;
+		for( size_t i = 0; i < output.size(); i += 4 )
+			if( std::memcmp( output.data() + i, preview.data() + i, 4 ) != 0 )
+				++pixels;
+		if( pixels > 0 )
+			++differing;
+		worstPixels = std::max( worstPixels, pixels );
+	}
+
+	Check( differing == 0, fmt( "%.0f of %.0f instants drawn twice came out differently (at worst %.0f pixels)",
+	                            static_cast< double >( differing ), static_cast< double >( frames ), static_cast< double >( worstPixels ) ) );
+
+	std::printf( "\n  %s\n", failures == 0 ? "PASS" : "FAIL" );
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
+// --ctor: a constructor takes microseconds, the first one included.
+//
+// Arena 7.29 deinitialises a plugin on one thread while it instantiates the
+// next on another, and the SDK's instantiateGL constructs the new instance --
+// and, when the prototype is gone, the prototype too -- before it reads the
+// prototype's defaults. A slow constructor is a wide window for the prototype
+// to be deleted underneath it. So the FIRST construction in the process is
+// timed as well as the steady ones: it is the one that asks for the
+// diagnostics log, which used to spawn a shell for `mkdir -p`. Run in a fresh
+// process, before anything else here constructs a Rosette.
+//---------------------------------------------------------------------------
+int runCtor()
+{
+	std::printf( "constructing the plugin takes microseconds, the first time too\n\n" );
+
+	//Two milliseconds is generous for a constructor that declares 49
+	//parameters, and still under what the old one took to spawn a shell.
+	constexpr double kLimitMs = 2.0;
+	constexpr int kCount      = 20;
+
+	//libc loads the time-zone database on the first localtime() in a process,
+	//0.3-0.5 ms. A host has long since paid that -- Resolume timestamps its
+	//own log -- so it is paid up front rather than charged to the plugin.
+	{
+		const std::time_t now = std::time( nullptr );
+		std::tm local {};
+		localtime_r( &now, &local );
+	}
+
+	double first = 0.0, worst = 0.0, total = 0.0;
+	for( int i = 0; i < kCount; ++i )
+	{
+		const auto start = std::chrono::steady_clock::now();
+		{
+			Rosette plugin;
+		}
+		const double ms = std::chrono::duration< double, std::milli >( std::chrono::steady_clock::now() - start ).count();
+		if( i == 0 )
+			first = ms;
+		else
+		{
+			worst = std::max( worst, ms );
+			total += ms;
+		}
+	}
+	const double mean = total / static_cast< double >( kCount - 1 );
+
+	Check( first <= kLimitMs, fmt( "the first construction in the process: %.3f ms (limit %.1f)", first, kLimitMs ) );
+	Check( worst <= kLimitMs, fmt( "the next 19: mean %.3f ms, worst %.3f ms (limit %.1f each)", mean, worst, kLimitMs ) );
+
+	std::printf( "\n  %s\n", failures == 0 ? "PASS" : "FAIL" );
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
 // --bench
 //---------------------------------------------------------------------------
 double benchAt( int width, int height, int frames, double fps )
@@ -1845,8 +2445,8 @@ int runBench( int frames, double fps )
 		             size.name, ms, ms > 0.0 ? 1000.0 / ms : 0.0, ms / 16.667 * 100.0 );
 	}
 
-	std::printf( "\nTwo passes at picture size: separate (with a mip chain) and print,\n"
-	             "which screens all four plates per pixel.\n" );
+	std::printf( "\nThree draws at picture size: separate and cover (each with a mip\n"
+	             "chain) and print, which screens all four plates per pixel.\n" );
 	return 0;
 }
 
@@ -1875,7 +2475,13 @@ void usage()
 		"  --overprint       two solids multiply as the ink colours predict\n"
 		"  --identity        a flat colour comes back as its CMYK round trip\n"
 		"  --audio           silence leaves the press alone; a beat kicks it\n"
+		"  --alpha           transparency prints as the opaque picture would, faded by its alpha\n"
 		"  --cpu             the GPU and the OpenFX build's CPU print pass agree\n"
+		"  --glstate         the host's GL state survives every kind of draw\n"
+		"  --ctor            constructing the plugin takes microseconds, the first time too\n"
+		"  --views           both draws of an instant match, on the wall clock too (real time)\n"
+		"  --repeat N        draw every frame N times at the same host time, as Resolume\n"
+		"                    draws preview, output and thumbnails (default 1)\n"
 		"  --bench           time ProcessOpenGL at 720p through 4K\n"
 		"  --pipe            raw RGBA frames on stdin, raw RGBA frames on stdout\n"
 		"  --script PATH     parameter cues for --pipe: 'frame Name value'\n"
@@ -1968,6 +2574,7 @@ int main( int argc, char** argv )
 	int width    = 1280;
 	int height   = 720;
 	int frames   = 30;
+	int repeat   = 1;
 	double fps   = 60.0;
 	bool silent  = false;
 	bool wantList = false, wantBench = false, wantPipe = false;
@@ -2010,6 +2617,8 @@ int main( int argc, char** argv )
 			frames = std::atoi( argv[ ++i ] );
 		else if( argument == "--fps" && hasNext )
 			fps = std::strtod( argv[ ++i ], nullptr );
+		else if( argument == "--repeat" && hasNext )
+			repeat = std::atoi( argv[ ++i ] );
 		else if( argument == "--silent" )
 			silent = true;
 		else if( argument == "--set" && hasNext )
@@ -2023,7 +2632,8 @@ int main( int argc, char** argv )
 		else if( argument == "--names" || argument == "--defaults" || argument == "--presets" || argument == "--wander"
 		         || argument == "--spot" || argument == "--gain" || argument == "--angle" || argument == "--register"
 		         || argument == "--overprint" || argument == "--identity" || argument == "--audio"
-		         || argument == "--cpu" )
+		         || argument == "--cpu" || argument == "--glstate" || argument == "--ctor" || argument == "--views"
+		         || argument == "--alpha" )
 			check = argument;
 		else
 		{
@@ -2033,11 +2643,16 @@ int main( int argc, char** argv )
 		}
 	}
 
-	if( width <= 0 || height <= 0 || frames <= 0 || fps <= 0.0 )
+	if( width <= 0 || height <= 0 || frames <= 0 || fps <= 0.0 || repeat <= 0 )
 	{
-		std::fprintf( stderr, "width, height, frames and fps must all be positive\n" );
+		std::fprintf( stderr, "width, height, frames, fps and repeat must all be positive\n" );
 		return 2;
 	}
+
+	//First, before anything constructs a Rosette: it times the first
+	//construction in the process.
+	if( check == "--ctor" )
+		return runCtor();
 
 	//The checks that need no GL context, answered before one is made.
 	if( wantList )
@@ -2086,6 +2701,12 @@ int main( int argc, char** argv )
 		result = runAudio();
 	else if( check == "--cpu" )
 		result = runCpu();
+	else if( check == "--glstate" )
+		result = runGLState();
+	else if( check == "--views" )
+		result = runViews();
+	else if( check == "--alpha" )
+		result = runAlpha();
 	else if( wantBench )
 		result = runBench( frames, fps );
 	else
@@ -2093,6 +2714,7 @@ int main( int argc, char** argv )
 		Rig rig;
 		if( !rig.Init( width, height ) )
 			return 1;
+		rig.repeat = repeat;
 
 		for( const std::string& setting : settings )
 		{

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.15)
 
 project(Rosette
-    VERSION 0.2.0
+    VERSION 0.2.1
     LANGUAGES CXX
 )
 
@@ -122,12 +122,21 @@ add_library(rosette_core OBJECT
     source/Shaders.cpp
     source/Rosette.h
     source/Rosette.cpp
+    source/ArenaPresets.h
+    source/ArenaPresets.cpp
 )
 
 target_include_directories(rosette_core PUBLIC source)
 target_link_libraries(rosette_core PUBLIC ffgl::sdk rosette_dsp)
 target_compile_definitions(rosette_core PUBLIC ROSETTE_VERSION="${PROJECT_VERSION}")
 set_target_properties(rosette_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Arena-native presets (presets/arena/**.xml, built by arena_presets.py),
+# written into Resolume's preset folder on first load under a ledger keyed by
+# RZ01. See source/ArenaPresets.h.
+# Anywhere but Resolume it writes nothing.
+include(cmake/ArenaPresets.cmake)
+arena_presets_embed(rosette_core "${CMAKE_CURRENT_SOURCE_DIR}/presets/arena" RZ01)
 
 # On Windows/Linux the SDK headers pull in <GL/glew.h>. The SDK links GLEW
 # privately, so consumers need it too -- for the include path and for the
@@ -215,7 +224,10 @@ if(ROSETTE_BUILD_TOOLS AND APPLE)
     add_test(NAME overprint COMMAND rztest --overprint)
     add_test(NAME identity  COMMAND rztest --identity)
     add_test(NAME audio     COMMAND rztest --audio)
+    add_test(NAME alpha     COMMAND rztest --alpha)
     add_test(NAME cpu       COMMAND rztest --cpu)
+    add_test(NAME glstate   COMMAND rztest --glstate)
+    # --ctor is a timing and stays in tools/verify.sh, on a known machine.
     # --cpu compares against a GPU and has nothing to say about Apple's
     # software renderer, which is all a CI runner has. It says so, and exits
     # 77 so ctest reports it skipped rather than passed.

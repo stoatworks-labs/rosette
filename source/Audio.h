@@ -43,7 +43,9 @@ class Analyser
 {
 public:
 	/// `bins` is what the host handed over; `count` may be less than kBins if
-	/// it handed over fewer. `dt` is the frame in seconds.
+	/// it handed over fewer. `dt` is the time since the last update, in
+	/// seconds; 0 -- a repeat draw of one instant, or a stopped clock -- moves
+	/// nothing. Only the first update after a start or a Reset() snaps.
 	void Update( const float* bins, int count, float dt, const Settings& settings );
 
 	/// The full-range level, normalised against its recent peak, 0..1.

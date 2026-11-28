@@ -7,6 +7,8 @@
 
 #if defined( _WIN32 )
 	#include <windows.h>
+#else
+	#include <sys/stat.h>
 #endif
 
 namespace rosette::diag
@@ -17,7 +19,8 @@ constexpr const char* kAppName = "rosette";
 
 std::mutex g_mutex;
 std::string g_path;
-bool g_ready = false;
+bool g_wanted = false;///< init() has been called: log, once there is a line to log
+bool g_ready  = false;///< the folder has been made and g_path named
 
 std::string environmentVariable( const char* name )
 {
@@ -67,8 +70,22 @@ void createDirectories( const std::string& path )
 	}
 	CreateDirectoryA( path.c_str(), nullptr );
 #else
-	std::string command = "mkdir -p '" + path + "'";
-	(void)std::system( command.c_str() );
+	// mkdir(2) a component at a time, as the Windows branch does. It used to
+	// be std::system( "mkdir -p '...'" ) -- a shell spawned from inside the
+	// host, from the plugin's FIRST constructor, a few milliseconds of a
+	// constructor that must take microseconds (`rztest --ctor`), and a quote
+	// anywhere in the path ($HOME, ROSETTE_LOG_DIR) closed the shell's quote
+	// early, so the folder was never made and nothing was ever logged
+	// (verify.sh's "log folder" step). An existing directory is EEXIST,
+	// ignored.
+	std::string partial;
+	for( char c : path )
+	{
+		if( c == '/' && !partial.empty() )
+			(void)::mkdir( partial.c_str(), 0755 );
+		partial += c;
+	}
+	(void)::mkdir( path.c_str(), 0755 );
 #endif
 }
 
@@ -86,12 +103,18 @@ std::string timestamp( const char* format )
 	return buffer;
 }
 
-void write( const char* level, const std::string& message )
+std::string pathIn( const std::string& directory )
 {
-	std::lock_guard<std::mutex> lock( g_mutex );
-	if( !g_ready )
-		return;
+#if defined( _WIN32 )
+	return directory + "\\" + kAppName + "." + timestamp( "%Y-%m-%d" ) + ".log";
+#else
+	return directory + "/" + kAppName + "." + timestamp( "%Y-%m-%d" ) + ".log";
+#endif
+}
 
+/// One line, appended. The caller holds g_mutex.
+void append( const char* level, const std::string& message )
+{
 	// Opened and closed per line rather than held open. An effect logs a
 	// handful of lines per session, and a plugin holding a file handle open
 	// for the life of the host is a worse trade than the open() cost. It also
@@ -102,26 +125,33 @@ void write( const char* level, const std::string& message )
 	file << timestamp( "%Y-%m-%dT%H:%M:%S" ) << " " << level << " " << kAppName << ": " << message
 		 << std::endl;
 }
+
+void write( const char* level, const std::string& message )
+{
+	std::lock_guard<std::mutex> lock( g_mutex );
+	if( !g_wanted )
+		return;
+
+	// The folder is made, and the build line written, on the first line there
+	// is to log -- in InitGL, in practice -- and not in init(), which runs in
+	// the constructor (see Diag.h).
+	if( !g_ready )
+	{
+		const std::string directory = logDirectory();
+		createDirectories( directory );
+		g_path  = pathIn( directory );
+		g_ready = true;
+		append( "INFO ", std::string( "plugin loaded build=" ) + __DATE__ + " " + __TIME__ );
+	}
+
+	append( level, message );
+}
 } // namespace
 
 void init()
 {
-	{
-		std::lock_guard<std::mutex> lock( g_mutex );
-		if( g_ready )
-			return;
-
-		const std::string directory = logDirectory();
-		createDirectories( directory );
-#if defined( _WIN32 )
-		g_path = directory + "\\" + kAppName + "." + timestamp( "%Y-%m-%d" ) + ".log";
-#else
-		g_path = directory + "/" + kAppName + "." + timestamp( "%Y-%m-%d" ) + ".log";
-#endif
-		g_ready = true;
-	}
-
-	info( std::string( "plugin loaded build=" ) + __DATE__ + " " + __TIME__ );
+	std::lock_guard<std::mutex> lock( g_mutex );
+	g_wanted = true;
 }
 
 void info( const std::string& message )
@@ -142,7 +172,7 @@ void error( const std::string& message )
 std::string logPath()
 {
 	std::lock_guard<std::mutex> lock( g_mutex );
-	return g_path;
+	return g_ready ? g_path : pathIn( logDirectory() );
 }
 
 } // namespace rosette::diag

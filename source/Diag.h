@@ -27,7 +27,11 @@
 namespace rosette::diag
 {
 
-/// Open the log file and record the plugin build, once per process.
+/// Ask for the log. Called from the constructor, so it does nothing that
+/// takes time: Arena 7.29 deinitialises one instance on another thread while
+/// it constructs the next, and the SDK's prototype can be deleted under a
+/// slow constructor. The folder is made, and the build recorded, on the
+/// first line logged -- InitGL's GL line, in practice. Once per process.
 void init();
 
 void info( const std::string& message );

@@ -75,18 +75,29 @@ void PassBuffer::Clear()
 	if( fboID == 0 )
 		return;
 
-	GLint previousFBO           = 0;
+	//The host's clear colour goes back as well as its framebuffer and
+	//viewport: this runs inside ProcessOpenGL whenever a buffer is
+	//(re)allocated -- the first frame and every resize -- and leaving the
+	//host's glClearColor at transparent black is somebody else's clear gone
+	//wrong (`rztest --glstate`).
+	GLint previousDrawFBO       = 0;
+	GLint previousReadFBO       = 0;
 	GLint previousViewport[ 4 ] = { 0, 0, 0, 0 };
-	glGetIntegerv( GL_FRAMEBUFFER_BINDING, &previousFBO );
+	GLfloat previousClear[ 4 ]  = { 0.0f, 0.0f, 0.0f, 0.0f };
+	glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFBO );
+	glGetIntegerv( GL_READ_FRAMEBUFFER_BINDING, &previousReadFBO );
 	glGetIntegerv( GL_VIEWPORT, previousViewport );
+	glGetFloatv( GL_COLOR_CLEAR_VALUE, previousClear );
 
 	glBindFramebuffer( GL_FRAMEBUFFER, fboID );
 	glViewport( 0, 0, width, height );
 	glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
 	glClear( GL_COLOR_BUFFER_BIT );
 
-	glBindFramebuffer( GL_FRAMEBUFFER, previousFBO );
+	glBindFramebuffer( GL_DRAW_FRAMEBUFFER, static_cast< GLuint >( previousDrawFBO ) );
+	glBindFramebuffer( GL_READ_FRAMEBUFFER, static_cast< GLuint >( previousReadFBO ) );
 	glViewport( previousViewport[ 0 ], previousViewport[ 1 ], previousViewport[ 2 ], previousViewport[ 3 ] );
+	glClearColor( previousClear[ 0 ], previousClear[ 1 ], previousClear[ 2 ], previousClear[ 3 ] );
 }
 
 void PassBuffer::GenerateMipmaps()

@@ -13,9 +13,22 @@
 #                 against their GLSL, printed area against the dot-gain
 #                 curve, a lattice's angle and pitch off its own dot
 #                 centroids, a registration offset off the same, the
-#                 overprint arithmetic, the round trip, the press wander and
-#                 the audio path -- and the GPU against the OpenFX build's
-#                 CPU print pass (--cpu), which needs a GPU and says so
+#                 overprint arithmetic, the round trip, the press wander,
+#                 the audio path and transparency (--alpha: a clip with
+#                 alpha prints as the opaque clip would, faded by its alpha
+#                 and nothing else) -- and the GPU against the OpenFX build's
+#                 CPU print pass (--cpu), which needs a GPU and says so --
+#                 and the host's side of the contract: the GL state a host
+#                 hands over is the state it gets back (--glstate), and a
+#                 constructor takes microseconds, the first one too (--ctor),
+#                 and the preview and output of one instant are one picture
+#                 even before the clock's unit is settled (--views)
+#   repeat        an instant drawn three times (Resolume's preview, output
+#                 and thumbnails) is the picture one draw makes, byte for
+#                 byte -- and so is twelve, a stopped clock, because nothing
+#                 here may move when no time has passed
+#   log folder    the diagnostics log is made on the first line logged and
+#                 not by the constructor, and a quote in its path is a path
 #   presets       is every preset row the right width and kind
 #   demo          is the browser demo still running the plugin's own GLSL --
 #                 demo/plugin.js carries a second copy of every shader,
@@ -210,7 +223,7 @@ fi
 RZTEST="$BUILD/rztest"
 
 step "suites"
-for t in names defaults presets wander spot gain angle register overprint identity audio cpu; do
+for t in names defaults presets wander spot gain angle register overprint identity audio alpha cpu glstate ctor views; do
 	"$RZTEST" --$t >/dev/null 2>&1
 	code=$?
 	if [ "$code" -eq 0 ]; then
@@ -223,12 +236,97 @@ for t in names defaults presets wander spot gain angle register overprint identi
 	fi
 done
 
+#---------------------------------------------------------------------------
+# Repeat draws. Resolume draws each instant two or more times -- the preview,
+# the output, a thumbnail -- with SetTime repeating the same time. The audio
+# follower used to treat a frame with no time in it as a whole release, so
+# every draw after the first wiped the kick and dropped the normalising peak
+# to the level: the output never showed a kick, and any sound shook the press
+# at full scale. So: every frame drawn three times must leave the picture one
+# draw leaves, byte for byte, with the audio throwing the press. And twelve
+# draws an instant -- more than the plugin's repeat guard allows, so a
+# STOPPED clock, every draw counted -- must too: nothing in this plugin may
+# move when no time has passed.
+#---------------------------------------------------------------------------
+step "repeat draws"
+rdir=$( mktemp -d )
+repeat_case() {
+	local name="$1"; shift
+	if "$RZTEST" "$@" --out "$rdir/once.png" >/dev/null 2>&1 \
+	   && "$RZTEST" "$@" --repeat 3 --out "$rdir/three.png" >/dev/null 2>&1 \
+	   && "$RZTEST" "$@" --repeat 12 --out "$rdir/twelve.png" >/dev/null 2>&1; then
+		if cmp -s "$rdir/once.png" "$rdir/three.png"; then
+			pass "$name: drawn once and three times an instant, byte-identical"
+		else
+			fail "$name: drawing each instant three times changed the picture"
+		fi
+		if cmp -s "$rdir/once.png" "$rdir/twelve.png"; then
+			pass "$name: a stopped clock (twelve draws an instant) changes nothing either"
+		else
+			fail "$name: twelve draws at one time changed the picture -- something moved with no time passing"
+		fi
+	else
+		fail "$name: rztest failed to render"
+	fi
+}
+repeat_case "the audio throwing the press" --size 640x360 --frames 45 --set "Audio Drive=1"
+repeat_case "audio and wander together" --size 640x360 --frames 45 --set "Audio Drive=0.6" --set "Press Wander=0.4"
+rm -rf "$rdir"
+
+#---------------------------------------------------------------------------
+# The log folder. The constructor runs while Arena may be deleting the SDK's
+# prototype on another thread, so it must not touch the disk at all: the
+# folder is made on the first line logged (InitGL's). It used to be made
+# there by std::system( "mkdir -p '...'" ), which a quote in the path -- in
+# $HOME, say -- broke, so nothing was ever logged.
+#---------------------------------------------------------------------------
+step "log folder"
+ldir=$( mktemp -d )
+ROSETTE_LOG_DIR="$ldir/constructed" "$RZTEST" --list >/dev/null 2>&1
+if [ -e "$ldir/constructed" ]; then
+	fail "constructing the plugin made the log folder -- that is InitGL's job"
+else
+	pass "constructing the plugin touches no disk"
+fi
+logs="$ldir/it's a \"quoted\" \$HOME/logs"
+if ROSETTE_LOG_DIR="$logs" "$RZTEST" --size 64x36 --frames 1 --silent --out "$ldir/f.png" >/dev/null 2>&1 \
+   && grep -q "initialised" "$logs"/rosette.*.log 2>/dev/null; then
+	pass "a log folder with quotes in its path is made, and logged to"
+else
+	fail "nothing was logged under a path with a quote in it"
+fi
+rm -rf "$ldir"
+
 step "presets"
 if python3 tools/check_presets.py >/dev/null 2>&1; then
 	pass "every row the right width and kind"
 else
 	python3 tools/check_presets.py | sed 's/^/   /'
 	fail "tools/check_presets.py"
+fi
+
+#---------------------------------------------------------------------------
+# Resolume's own preset menu.
+#
+# presets/arena.json is generated from source/Presets.h by
+# tools/arena_presets_table.py, and the XML CMake compiles in is built from
+# presets/arena.json by stoatworks-backend/resolume-presets. Both must be
+# current. The kit lives outside this repo, so a machine without the backend
+# checkout skips that half.
+#---------------------------------------------------------------------------
+step "Arena presets"
+if python3 tools/arena_presets_table.py --check >/dev/null; then
+	pass "presets/arena.json agrees with source/Presets.h"
+else
+	fail "presets/arena.json is stale against source/Presets.h: run tools/arena_presets_table.py"
+fi
+KIT="${ARENA_PRESETS_KIT:-$HOME/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py}"
+if [[ ! -f "$KIT" ]]; then
+	printf '   skipped: no kit at %s -- presets/arena/**.xml is UNCHECKED\n' "$KIT"
+elif python3 "$KIT" build . --check >/dev/null 2>&1; then
+	pass "presets/arena/**.xml agrees with presets/arena.json"
+else
+	fail "presets/arena/**.xml is stale: run $KIT build ."
 fi
 
 step "demo"

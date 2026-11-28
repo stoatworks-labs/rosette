@@ -41,6 +41,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PAIRS = [
     ("source/Shaders.cpp", "kVertexShader", "VERTEX"),
     ("source/Shaders.cpp", "kSeparateShader", "SEPARATE"),
+    ("source/Shaders.cpp", "kCoverShader", "COVER"),
     ("source/Shaders.cpp", "kSpotLibrary", "SPOT_LIBRARY"),
     ("source/Shaders.cpp", "kPrintPreamble", "PRINT_PREAMBLE"),
     ("source/Shaders.cpp", "kPrintMain", "PRINT_MAIN"),

@@ -10,6 +10,11 @@
                      by alpha so a transparent pixel carries no ink. The mip
                      chain on this buffer is what lets the print pass sample
                      the tone of a whole cell in one fetch.
+    1b. **cover**    picture size, mipmapped, one channel: the picture's
+                     alpha. Its mip chain is how much of each cell the
+                     picture covers, and the print pass divides the cell's
+                     ink by it -- the alpha-weighted mean, which is the ink of
+                     the picture the cell covers.
     2. **print**     output size, straight to the host's framebuffer. Four
                      lattices, four dots, the ink model, the paper, Mix.
 
@@ -28,6 +33,7 @@ namespace rosette
 
 extern const char* const kVertexShader;
 extern const char* const kSeparateShader;
+extern const char* const kCoverShader;
 
 /// The spot functions, as GLSL. Not a complete shader.
 extern const char* const kSpotLibrary;

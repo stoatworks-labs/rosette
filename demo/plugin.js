@@ -149,6 +149,22 @@ void main()
 }
 `;
 
+const COVER = `#version 410 core
+
+uniform sampler2D InputTexture;
+uniform vec2 MaxUV;    //the part of the input texture that is really picture
+uniform vec2 HalfTexel;//half an input texel, in picture space
+
+in vec2 uv;
+out vec4 fragColor;
+
+void main()
+{
+	vec2 picture = clamp( uv, HalfTexel, vec2( 1.0 ) - HalfTexel );
+	fragColor = vec4( texture( InputTexture, picture * MaxUV ).a );
+}
+`;
+
 const SPOT_LIBRARY = `
 const float kEllipse = 1.4;//= mirrored
 
@@ -198,6 +214,7 @@ const PRINT_PREAMBLE = `#version 410 core
 uniform sampler2D InputTexture;    //the host's picture, premultiplied
 uniform sampler2D PlatesTexture;   //cmyk * alpha, mipmapped, picture space
 uniform sampler2D ThresholdTexture;//kThresholdSize x shapes, R32F: T(tone)
+uniform sampler2D CoverTexture;    //the picture's alpha, mipmapped, picture space
 
 uniform vec2 MaxUV;      //the part of the input texture that is really picture
 uniform vec2 Size;       //the picture, in pixels
@@ -247,6 +264,15 @@ float coverage( int i, vec2 pix, int shape )
 	vec2 centrePix = vec2( c * centreQ.x - s * centreQ.y, s * centreQ.x + c * centreQ.y ) + Offsets[ i ];
 	vec2 cuv = clamp( centrePix / Size, HalfTexel, vec2( 1.0 ) - HalfTexel );
 	float tone = textureLod( PlatesTexture, cuv, PlateLod )[ i ];
+
+	//The plates hold ink times alpha, so that mean is diluted by every
+	//transparent pixel in the cell. Divided by the cell's mean alpha it is
+	//the ink of the picture the cell covers: a logo on transparency prints
+	//solid to its edge, and a half-transparent shadow prints as a shadow at
+	//half opacity rather than half a shadow at half opacity. Where the
+	//picture is opaque this divides by exactly 1.
+	float cover = textureLod( CoverTexture, cuv, PlateLod ).r;
+	tone = cover > 0.001 ? tone / cover : 0.0;
 
 	//Ink spreads: the dot on the paper is bigger than the dot on the plate.
 	float a = clamp( tone, 0.0, 1.0 );//= mirrored
@@ -487,7 +513,7 @@ function pressWander(plate, seconds, amplitudePx, speedHz) {
 //onset, and there are no onsets here.
 
 //---------------------------------------------------------------------------
-// The chain — the plugin's two passes, in the plugin's order.
+// The chain — the plugin's passes, in the plugin's order.
 //---------------------------------------------------------------------------
 
 const REGISTER_IDS = [
@@ -531,12 +557,19 @@ function createRenderer(gl, quad) {
   }
 
   const separateShader = new Program(gl, VERTEX, SEPARATE, 'separate');
+  const coverShader = new Program(gl, VERTEX, COVER, 'cover');
   const printShader = new Program(gl, VERTEX, PRINT, 'print');
 
   // cmyk * alpha, mipmapped. The mip chain is not an optimisation: the tone of
   // a cell is the picture's MEAN over that cell, and the print pass reads it
   // with one textureLod at the level whose texel is about a cell wide.
   const plates = new PassBuffer(gl, { filter: 'linear', mip: true });
+
+  // The picture's alpha, mipmapped the same way. The plates hold ink times
+  // alpha, so a cell's mean is diluted by every transparent pixel in it; the
+  // print pass divides it by this cell's mean alpha, as `Rosette::
+  // ProcessOpenGL` does with its cover buffer.
+  const cover = new PassBuffer(gl, { filter: 'linear', mip: true });
 
   const thresholdTexture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, thresholdTexture);
@@ -596,6 +629,22 @@ function createRenderer(gl, quad) {
       plates.generateMipmap();
 
       //-------------------------------------------------------------------
+      // 1b. Cover. The picture's alpha into a mipmapped half-float buffer,
+      //     whose mean over a cell the print pass divides that cell's ink by.
+      //-------------------------------------------------------------------
+      cover.ensure(width, height, gl.R16F);
+      cover.bind();
+
+      coverShader.use();
+      bindTexture(gl, 0, input.texture);
+      coverShader.setSampler('InputTexture', 0);
+      coverShader.set('MaxUV', 1, 1);
+      coverShader.set('HalfTexel', halfTexelX, halfTexelY);
+      quad.draw();
+
+      cover.generateMipmap();
+
+      //-------------------------------------------------------------------
       // 2. Print. Four lattices, four dots, the ink model, the paper, Mix.
       //    Straight to the canvas, which is this page's equivalent of the
       //    host's framebuffer.
@@ -607,9 +656,11 @@ function createRenderer(gl, quad) {
       bindTexture(gl, 0, input.texture);
       bindTexture(gl, 1, plates.texture);
       bindTexture(gl, 2, thresholdTexture);
+      bindTexture(gl, 3, cover.texture);
       printShader.setSampler('InputTexture', 0);
       printShader.setSampler('PlatesTexture', 1);
       printShader.setSampler('ThresholdTexture', 2);
+      printShader.setSampler('CoverTexture', 3);
 
       printShader.set('MaxUV', 1, 1);
       printShader.set('Size', width, height);

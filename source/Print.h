@@ -7,10 +7,11 @@
     `rztest --cpu` holds against the GPU.
 
     The FFGL build prints on the GPU in two passes (Shaders.h): separate into
-    a mipmapped CMYK buffer, then screen four lattices over it. An OpenFX host
-    hands over a CPU buffer instead, so the per-pixel half of that -- and only
-    that -- is written a second time here, mirrored line for line from the
-    GLSL and marked `//= mirrored` on both sides. Everything that is not
+    a mipmapped CMYK buffer, with the picture's alpha mipmapped beside it,
+    then screen four lattices over it. An OpenFX host hands over a CPU buffer
+    instead, so the per-pixel half of that -- and only that -- is written a
+    second time here, mirrored line for line from the GLSL and marked
+    `//= mirrored` on both sides. Everything that is not
     per-pixel is shared rather than mirrored: the separation, the dot-gain
     curve, the ink model and the spot functions are the functions in
     Separation.cpp and Screen.cpp that the GLSL already mirrors, and the
@@ -24,7 +25,8 @@
     read every mip level and thousands of samples back:
 
     - The separate pass writes an RGBA16F target, which rounds each value
-      to half precision TOWARD ZERO. `SeparateTexel()`.
+      to half precision TOWARD ZERO, and the cover pass an R16F one, which
+      rounds the same way. `SeparateTexel()`.
     - `glGenerateMipmap` has two paths. Level 1, and any level made from one
       with an odd side (1080 rows reach 135, then 67), is a bilinear sample
       of the level above at the new texel's centre, with fixed-point
@@ -157,14 +159,17 @@ enum class HalfRounding
 /// exactly as the macOS one does.
 float RoundToHalf( float x, HalfRounding mode );
 
-/// The plates buffer: CMYK times alpha, one level per mip, bottom row first.
+/// The plates buffer: CMYK times alpha, one level per mip, bottom row first,
+/// with the cover buffer beside it -- the picture's alpha, mipmapped the same
+/// way, which a cell's ink is divided by.
 struct Plates
 {
 	struct Level
 	{
 		int width  = 0;
 		int height = 0;
-		std::vector< float > texels;///< 4 floats per texel: c m y k
+		std::vector< float > texels;///< 4 floats per texel: c m y k, times alpha
+		std::vector< float > cover; ///< 1 float per texel: alpha
 	};
 
 	std::vector< Level > levels;
@@ -174,18 +179,22 @@ struct Plates
 	void Allocate( int width, int height );
 };
 
-/// One texel of the separate pass. `rgba` is premultiplied, as the host
-/// hands it over; `out` is c m y k times alpha, rounded to half precision as
-/// the RGBA16F buffer stores it.
-void SeparateTexel( const float rgba[ 4 ], const Settings& settings, float out[ 4 ] );
+/// One texel of the separate and cover passes. `rgba` is premultiplied, as
+/// the host hands it over; `out` is c m y k times alpha, rounded to half
+/// precision as the RGBA16F buffer stores it, and `cover` the alpha, as the
+/// R16F cover buffer stores it.
+void SeparateTexel( const float rgba[ 4 ], const Settings& settings, float out[ 4 ], float& cover );
 
-/// Rebuild levels 1.. from level 0, the way this machine's glGenerateMipmap
-/// does. See the top of this file.
+/// Rebuild levels 1.. of the plates and the cover from level 0, the way this
+/// machine's glGenerateMipmap does. See the top of this file.
 void BuildMipChain( Plates& plates );
 
 /// `textureLod( PlatesTexture, uv, lod )[ channel ]`, with the sampler's
 /// precision. One channel, because the print pass only ever wants plate i's.
 float SampleTrilinear( const Plates& plates, float u, float v, float lod, int channel );
+
+/// `textureLod( CoverTexture, uv, lod ).r`, the same way.
+float SampleCover( const Plates& plates, float u, float v, float lod );
 
 /// The threshold for a dot of area `a` in `shape`, read from a table laid
 /// out as `BuildThresholdTable()` lays it out, the way the GPU's linear

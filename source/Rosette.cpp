@@ -1,5 +1,7 @@
 #include "Rosette.h"
 
+#include "ArenaPresets.h"
+
 #include "Controls.h"
 #include "Diag.h"
 #include "Press.h"
@@ -55,6 +57,43 @@ constexpr int kClockVotes = 4;
 /// delta keeps the audio envelopes from decaying to nothing in one step.
 constexpr double kMaxFrameDelta = 0.25;
 
+/// A draw whose host time moved by less than this (and not backwards) is the
+/// host drawing the same instant again -- Resolume's preview, output and
+/// thumbnails -- and is not a frame. More than kMaxRepeats of them in a row
+/// is not a repeat but a stopped clock, and every draw counts again. The
+/// fleet's numbers.
+constexpr double kRepeatSeconds = 0.0005;
+constexpr int kMaxRepeats       = 8;
+
+/// A texture bound to one unit and unbound from THAT unit on the way out.
+///
+/// ffglex's ScopedSamplerActivation sets the active unit back to 0 when it
+/// ends, and Scoped2DTextureBinding unbinds whichever unit is active when IT
+/// ends. Declared interleaved, that comes out right for two units and wrong
+/// for three: unit 2 unbinds itself, then unit 1's binding ends while unit 0
+/// is active -- so the print pass left the plates buffer bound to unit 1 of
+/// the host's context after every frame (`rztest --glstate`).
+class UnitTexture
+{
+public:
+	UnitTexture( GLuint index, GLuint texture ) : unit( GL_TEXTURE0 + index )
+	{
+		glActiveTexture( unit );
+		glBindTexture( GL_TEXTURE_2D, texture );
+	}
+	~UnitTexture()
+	{
+		glActiveTexture( unit );
+		glBindTexture( GL_TEXTURE_2D, 0 );
+		glActiveTexture( GL_TEXTURE0 );
+	}
+	UnitTexture( const UnitTexture& )            = delete;
+	UnitTexture& operator=( const UnitTexture& ) = delete;
+
+private:
+	GLenum unit;
+};
+
 double wallSeconds()
 {
 	using namespace std::chrono;
@@ -65,6 +104,18 @@ double wallSeconds()
 int optionIndex( float value, int count )
 {
 	return std::clamp( static_cast< int >( std::lround( value ) ), 0, count - 1 );
+}
+} // namespace
+
+namespace
+{
+// The preset installer logs once, from the first constructor in Resolume, which
+// can come before InitGL has opened the log: open it here (idempotent, and
+// mkdir(2) rather than a shell) rather than lose the line.
+void presetLog( const std::string& message )
+{
+	rosette::diag::init();
+	rosette::diag::info( message );
 }
 } // namespace
 
@@ -208,6 +259,10 @@ Rosette::Rosette()
 	FFGLLog::LogToHost( "Created Rosette effect" );
 
 	diag::init();
+
+	// Resolume's own preset menu: write the bundled presets into its preset
+	// folder before Arena reads it. Once per process; nothing outside Resolume.
+	stoatworks::arena_presets::installBundled( &presetLog );
 }
 
 //---------------------------------------------------------------------------
@@ -252,6 +307,7 @@ FFResult Rosette::InitGL( const FFGLViewportStruct* vp )
 		const char* name;
 	} const stages[] = {
 		{ &separateShader, kSeparateShader, "separate" },
+		{ &coverShader, kCoverShader, "cover" },
 		{ &printShader, printSource.c_str(), "print" },
 	};
 
@@ -381,8 +437,40 @@ FFResult Rosette::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	GLint hostViewport[ 4 ] = { 0, 0, 0, 0 };
 	glGetIntegerv( GL_VIEWPORT, hostViewport );
 
-	UpdateClock();
-	UpdateAudio();
+	//---------------------------------------------------------------------
+	// Repeat draws. Resolume draws every instant two or more times -- the
+	// preview, the output, thumbnails -- with SetTime repeating the same time.
+	// Such a draw is printed again from the state the last counted draw left
+	// -- the same clock, the same audio envelopes -- with whatever the
+	// controls say now, so every view of one instant is the same picture.
+	// Nothing advances on it: not the analyser, not the clock-unit vote, not
+	// the frame count. lastDrawRaw does not move on a repeat, so a run of
+	// tiny steps cannot creep forward into looking like a frame; more than
+	// kMaxRepeats in a row is a clock that has stopped, and every draw counts
+	// again.
+	//
+	// The step is in seconds once the clock unit is known and in raw host
+	// units before. A real frame at 60 fps is 0.0167 s or 16.7 ms and a repeat
+	// is exactly 0 in both, so an undecided unit cannot fool it. A host that
+	// never calls SetTime never repeats.
+	//---------------------------------------------------------------------
+	bool repeated = false;
+	if( hostTime >= 0.0 && lastDrawRaw >= 0.0 )
+	{
+		const double scale = clockScale != 0.0 ? clockScale : 1.0;
+		const double moved = ( hostTime - lastDrawRaw ) * scale;
+		if( moved >= 0.0 && moved < kRepeatSeconds )
+			repeated = ++repeatRun <= kMaxRepeats;
+		else
+			repeatRun = 0;
+	}
+	if( !repeated )
+	{
+		if( hostTime >= 0.0 )
+			lastDrawRaw = hostTime;
+		UpdateClock();
+		UpdateAudio();
+	}
 
 	//---------------------------------------------------------------------
 	// The controls, as the shaders will be told them. Print.cpp's Configure
@@ -450,6 +538,11 @@ FFResult Rosette::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		diag::error( "could not allocate the plates buffer" );
 		return FF_FAIL;
 	}
+	if( !coverBuffer.Ensure( pictureWidth, pictureHeight, GL_R16F, PassBuffer::Sampling::Mipmapped ) )
+	{
+		diag::error( "could not allocate the cover buffer" );
+		return FF_FAIL;
+	}
 
 	const FFGLTexCoords maxCoords = GetMaxGLTexCoords( picture );
 	const float halfTexelX        = 0.5f / static_cast< float >( pictureWidth );
@@ -475,6 +568,24 @@ FFResult Rosette::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	platesBuffer.GenerateMipmaps();
 
 	//---------------------------------------------------------------------
+	// 1b. Cover: the picture's alpha, whose mean over a cell the print pass
+	//     divides that cell's ink by. An opaque picture is 1 at every level.
+	//---------------------------------------------------------------------
+	{
+		ScopedFBOBinding fbo( coverBuffer.GetGLID(), ScopedFBOBinding::RB_REVERT );
+		coverBuffer.ResizeViewPort();
+		ScopedShaderBinding shader( coverShader.GetGLID() );
+		ScopedSamplerActivation sampler( 0 );
+		Scoped2DTextureBinding texture( picture.Handle );
+
+		coverShader.Set( "InputTexture", 0 );
+		coverShader.Set( "MaxUV", maxCoords.s, maxCoords.t );
+		coverShader.Set( "HalfTexel", halfTexelX, halfTexelY );
+		quad.Draw();
+	}
+	coverBuffer.GenerateMipmaps();
+
+	//---------------------------------------------------------------------
 	// 2. Print, straight to the host's framebuffer.
 	//---------------------------------------------------------------------
 	{
@@ -482,16 +593,16 @@ FFResult Rosette::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 
 		ScopedShaderBinding shader( printShader.GetGLID() );
 
-		ScopedSamplerActivation sampler0( 0 );
-		Scoped2DTextureBinding inputBinding( picture.Handle );
-		ScopedSamplerActivation sampler1( 1 );
-		Scoped2DTextureBinding platesBinding( platesBuffer.TextureID() );
-		ScopedSamplerActivation sampler2( 2 );
-		Scoped2DTextureBinding thresholdBinding( thresholdTexture );
+		//Four units, so not the interleaved ffglex scopes -- see UnitTexture.
+		UnitTexture inputBinding( 0, picture.Handle );
+		UnitTexture platesBinding( 1, platesBuffer.TextureID() );
+		UnitTexture thresholdBinding( 2, thresholdTexture );
+		UnitTexture coverBinding( 3, coverBuffer.TextureID() );
 
 		printShader.Set( "InputTexture", 0 );
 		printShader.Set( "PlatesTexture", 1 );
 		printShader.Set( "ThresholdTexture", 2 );
+		printShader.Set( "CoverTexture", 3 );
 
 		printShader.Set( "MaxUV", maxCoords.s, maxCoords.t );
 		printShader.Set( "Size", static_cast< float >( pictureWidth ), static_cast< float >( pictureHeight ) );
@@ -526,9 +637,11 @@ FFResult Rosette::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 FFResult Rosette::DeInitGL()
 {
 	separateShader.FreeGLResources();
+	coverShader.FreeGLResources();
 	printShader.FreeGLResources();
 	quad.Release();
 	platesBuffer.Destroy();
+	coverBuffer.Destroy();
 
 	if( thresholdTexture != 0 )
 	{

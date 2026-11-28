@@ -84,6 +84,31 @@ void main()
 )";
 
 //---------------------------------------------------------------------------
+// Pass 1b: cover. The picture's alpha, read where the separate pass reads it,
+// into a mipmapped single-channel buffer the size of the plates. Its mip
+// chain is the share of each cell the picture covers: the print pass divides
+// the cell's ink by it, so that what a cell prints is the ink of the picture
+// it covers rather than that ink diluted by the transparency around it. See
+// coverage(). Mirrored, with the GPU's rounding, in Print.cpp's
+// SeparateTexel; demo/plugin.js carries a copy (check_shaders.py).
+//---------------------------------------------------------------------------
+const char* const kCoverShader = R"(#version 410 core
+
+uniform sampler2D InputTexture;
+uniform vec2 MaxUV;    //the part of the input texture that is really picture
+uniform vec2 HalfTexel;//half an input texel, in picture space
+
+in vec2 uv;
+out vec4 fragColor;
+
+void main()
+{
+	vec2 picture = clamp( uv, HalfTexel, vec2( 1.0 ) - HalfTexel );
+	fragColor = vec4( texture( InputTexture, picture * MaxUV ).a );
+}
+)";
+
+//---------------------------------------------------------------------------
 // The spot functions. A fragment: no #version, no main, no uniforms, and no
 // dependency on anything outside itself. Shared verbatim between the print
 // pass and the harness's probe. Mirrored from Screen.cpp.
@@ -153,6 +178,7 @@ static const char* const kPrintPreamble = R"(#version 410 core
 uniform sampler2D InputTexture;    //the host's picture, premultiplied
 uniform sampler2D PlatesTexture;   //cmyk * alpha, mipmapped, picture space
 uniform sampler2D ThresholdTexture;//kThresholdSize x shapes, R32F: T(tone)
+uniform sampler2D CoverTexture;    //the picture's alpha, mipmapped, picture space
 
 uniform vec2 MaxUV;      //the part of the input texture that is really picture
 uniform vec2 Size;       //the picture, in pixels
@@ -202,6 +228,15 @@ float coverage( int i, vec2 pix, int shape )
 	vec2 centrePix = vec2( c * centreQ.x - s * centreQ.y, s * centreQ.x + c * centreQ.y ) + Offsets[ i ];
 	vec2 cuv = clamp( centrePix / Size, HalfTexel, vec2( 1.0 ) - HalfTexel );
 	float tone = textureLod( PlatesTexture, cuv, PlateLod )[ i ];
+
+	//The plates hold ink times alpha, so that mean is diluted by every
+	//transparent pixel in the cell. Divided by the cell's mean alpha it is
+	//the ink of the picture the cell covers: a logo on transparency prints
+	//solid to its edge, and a half-transparent shadow prints as a shadow at
+	//half opacity rather than half a shadow at half opacity. Where the
+	//picture is opaque this divides by exactly 1.
+	float cover = textureLod( CoverTexture, cuv, PlateLod ).r;
+	tone = cover > 0.001 ? tone / cover : 0.0;
 
 	//Ink spreads: the dot on the paper is bigger than the dot on the plate.
 	float a = clamp( tone, 0.0, 1.0 );//= mirrored

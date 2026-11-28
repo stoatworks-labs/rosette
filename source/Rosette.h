@@ -22,8 +22,10 @@
     runs, the fattening of the midtones as the ink spreads, and the
     overprint arithmetic that makes cyan over yellow green.
 
-    **Two passes**, in Shaders.h. Separation into a mipmapped CMYK buffer,
-    then one print pass that screens all four plates and lays the inks down.
+    **Two passes**, in Shaders.h. Separation into a mipmapped CMYK buffer
+    (with the picture's alpha beside it, mipmapped too, so a cell's ink is
+    the picture's and not the picture's diluted by transparency), then one
+    print pass that screens all four plates and lays the inks down.
 
     See AGENTS.md for the traps.
 */
@@ -176,10 +178,12 @@ private:
 	void UpdateAudio();
 
 	ffglex::FFGLShader separateShader;
+	ffglex::FFGLShader coverShader;
 	ffglex::FFGLShader printShader;
 	ffglex::FFGLScreenQuad quad;
 
 	rosette::PassBuffer platesBuffer;///< cmyk * alpha, mipmapped
+	rosette::PassBuffer coverBuffer; ///< alpha, mipmapped: what the plates' mean divides by
 
 	GLuint thresholdTexture = 0;
 
@@ -205,6 +209,15 @@ private:
 	/// The clock everything reads, in seconds, after the unit is settled.
 	double now     = 0.0;
 	double lastNow = -1.0;
+
+	//---------------------------------------------------------------------
+	// Repeat draws. Resolume draws each instant two or more times -- the
+	// preview, the output, thumbnails -- with SetTime repeating the same
+	// time. A draw whose host time has not moved is drawn from the state the
+	// last counted draw left and advances nothing. See ProcessOpenGL.
+	//---------------------------------------------------------------------
+	double lastDrawRaw = -1.0;///< host time of the last counted draw, raw units
+	int repeatRun      = 0;   ///< repeats in a row since it
 
 	//---------------------------------------------------------------------
 	// Audio.

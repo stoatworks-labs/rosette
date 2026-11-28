@@ -42,8 +42,27 @@ inline float fixedWeight( float fraction )
 	return std::round( fraction * 256.0f ) / 256.0f;
 }
 
+/// One plane of one level: the plates (4 channels) or the cover (1).
+struct Plane
+{
+	const float* data;
+	int width;
+	int height;
+	int channels;
+};
+
+Plane platesOf( const Plates::Level& level )
+{
+	return { level.texels.data(), level.width, level.height, 4 };
+}
+
+Plane coverOf( const Plates::Level& level )
+{
+	return { level.cover.data(), level.width, level.height, 1 };
+}
+
 /// One channel of a GL_LINEAR fetch from one level, clamped to edge.
-float sampleLevel( const Plates::Level& level, float u, float v, int channel )
+float sampleLevel( const Plane& level, float u, float v, int channel )
 {
 	const float sx = u * static_cast< float >( level.width ) - 0.5f;
 	const float sy = v * static_cast< float >( level.height ) - 0.5f;
@@ -57,15 +76,112 @@ float sampleLevel( const Plates::Level& level, float u, float v, int channel )
 	const int iy0 = std::clamp( static_cast< int >( y0 ), 0, level.height - 1 );
 	const int iy1 = std::clamp( static_cast< int >( y0 ) + 1, 0, level.height - 1 );
 
-	const float* t = level.texels.data();
+	const float* t = level.data;
 	const auto at  = [ & ]( int x, int y ) {
-		return t[ ( static_cast< size_t >( y ) * static_cast< size_t >( level.width ) + static_cast< size_t >( x ) ) * 4
+		return t[ ( static_cast< size_t >( y ) * static_cast< size_t >( level.width ) + static_cast< size_t >( x ) )
+		              * static_cast< size_t >( level.channels )
 		          + static_cast< size_t >( channel ) ];
 	};
 
 	const float bottom = at( ix0, iy0 ) * ( 1.0f - fx ) + at( ix1, iy0 ) * fx;
 	const float top    = at( ix0, iy1 ) * ( 1.0f - fx ) + at( ix1, iy1 ) * fx;
 	return bottom * ( 1.0f - fy ) + top * fy;
+}
+
+/// `textureLod( texture, uv, lod )[ channel ]` over one plane of the chain.
+template< class PlaneOf >
+float sampleTrilinear( const Plates& plates, PlaneOf planeOf, float u, float v, float lod, int channel )
+{
+	const int maxLevel = static_cast< int >( plates.levels.size() ) - 1;
+	if( maxLevel < 0 )
+		return 0.0f;
+
+	//The LOD is held as a half float, rounded to nearest; the blend between
+	//the two levels is its fraction truncated to six bits, a 64th. So the
+	//step is finer at LOD 0.3 than at LOD 3.3 -- measured, not chosen.
+	const float clamped = std::clamp( lod, 0.0f, static_cast< float >( maxLevel ) );
+	const float held    = RoundToHalf( clamped, HalfRounding::ToNearestEven );
+	int level           = static_cast< int >( std::floor( held ) );
+	float blend         = std::floor( ( held - static_cast< float >( level ) ) * 64.0f ) / 64.0f;
+	if( level >= maxLevel )
+	{
+		level = maxLevel;
+		blend = 0.0f;
+	}
+
+	//Filtered in float across both levels, and what comes back is rounded to
+	//half once, ties away from zero.
+	const float near = sampleLevel( planeOf( plates.levels[ static_cast< size_t >( level ) ] ), u, v, channel );
+	if( blend == 0.0f )
+		return RoundToHalf( near, HalfRounding::TiesAway );
+
+	const float far = sampleLevel( planeOf( plates.levels[ static_cast< size_t >( level + 1 ) ] ), u, v, channel );
+	return RoundToHalf( near + ( far - near ) * blend, HalfRounding::TiesAway );
+}
+
+/// One level of one plane from the level above it, the way the M4's
+/// glGenerateMipmap makes it: see BuildMipChain.
+void buildLevel( size_t l, const float* aboveData, int aboveWidth, int aboveHeight, float* levelData, int width,
+                 int height, int channels )
+{
+	const auto texel = [ & ]( int x, int y ) {
+		x = std::clamp( x, 0, aboveWidth - 1 );
+		y = std::clamp( y, 0, aboveHeight - 1 );
+		return aboveData + ( static_cast< size_t >( y ) * static_cast< size_t >( aboveWidth ) + static_cast< size_t >( x ) ) * static_cast< size_t >( channels );
+	};
+
+	//Two paths, as measured. Level 1, and any level made from one with an
+	//odd side, is a bilinear sample of the level above at the new texel's
+	//centre -- fixed-point weights, float arithmetic, one rounding with
+	//ties away from zero. Every other level halves exactly and is a 2x2
+	//box done as two rounded steps: each row's pair averaged and rounded
+	//to half, then the two rows.
+	const bool halves = aboveWidth == 2 * width && aboveHeight == 2 * height;
+
+	for( int y = 0; y < height; ++y )
+	{
+		for( int x = 0; x < width; ++x )
+		{
+			float* out = levelData + ( static_cast< size_t >( y ) * static_cast< size_t >( width ) + static_cast< size_t >( x ) ) * static_cast< size_t >( channels );
+
+			if( l >= 2 && halves )
+			{
+				const float* a = texel( 2 * x, 2 * y );
+				const float* b = texel( 2 * x + 1, 2 * y );
+				const float* c = texel( 2 * x, 2 * y + 1 );
+				const float* d = texel( 2 * x + 1, 2 * y + 1 );
+				for( int ch = 0; ch < channels; ++ch )
+				{
+					const float bottom = RoundToHalf( a[ ch ] + ( b[ ch ] - a[ ch ] ) * 0.5f, HalfRounding::ToNearestEven );
+					const float top    = RoundToHalf( c[ ch ] + ( d[ ch ] - c[ ch ] ) * 0.5f, HalfRounding::ToNearestEven );
+					out[ ch ]          = RoundToHalf( bottom + ( top - bottom ) * 0.5f, HalfRounding::ToNearestEven );
+				}
+				continue;
+			}
+
+			const float u  = ( static_cast< float >( x ) + 0.5f ) / static_cast< float >( width );
+			const float v  = ( static_cast< float >( y ) + 0.5f ) / static_cast< float >( height );
+			const float sx = u * static_cast< float >( aboveWidth ) - 0.5f;
+			const float sy = v * static_cast< float >( aboveHeight ) - 0.5f;
+			const float x0 = std::floor( sx );
+			const float y0 = std::floor( sy );
+			const float fx = fixedWeight( sx - x0 );
+			const float fy = fixedWeight( sy - y0 );
+			const int ix   = static_cast< int >( x0 );
+			const int iy   = static_cast< int >( y0 );
+
+			const float* t00 = texel( ix, iy );
+			const float* t10 = texel( ix + 1, iy );
+			const float* t01 = texel( ix, iy + 1 );
+			const float* t11 = texel( ix + 1, iy + 1 );
+			for( int ch = 0; ch < channels; ++ch )
+			{
+				const float bottom = t00[ ch ] * ( 1.0f - fx ) + t10[ ch ] * fx;
+				const float top    = t01[ ch ] * ( 1.0f - fx ) + t11[ ch ] * fx;
+				out[ ch ]          = RoundToHalf( bottom * ( 1.0f - fy ) + top * fy, HalfRounding::TiesAway );
+			}
+		}
+	}
 }
 } // namespace
 
@@ -204,11 +320,12 @@ void Plates::Allocate( int width, int height )
 		level.width  = std::max( 1, width >> l );
 		level.height = std::max( 1, height >> l );
 		level.texels.assign( static_cast< size_t >( level.width ) * static_cast< size_t >( level.height ) * 4, 0.0f );
+		level.cover.assign( static_cast< size_t >( level.width ) * static_cast< size_t >( level.height ), 0.0f );
 		levels.push_back( std::move( level ) );
 	}
 }
 
-void SeparateTexel( const float rgba[ 4 ], const Settings& settings, float out[ 4 ] )
+void SeparateTexel( const float rgba[ 4 ], const Settings& settings, float out[ 4 ], float& cover )
 {
 	const float alpha = rgba[ 3 ];
 
@@ -230,103 +347,33 @@ void SeparateTexel( const float rgba[ 4 ], const Settings& settings, float out[ 
 	out[ 1 ] = RoundToHalf( ink.m * alpha, HalfRounding::TowardZero );//= mirrored
 	out[ 2 ] = RoundToHalf( ink.y * alpha, HalfRounding::TowardZero );//= mirrored
 	out[ 3 ] = RoundToHalf( ink.k * alpha, HalfRounding::TowardZero );//= mirrored
+
+	//The cover pass: the alpha alone, into an R16F target, which rounds the
+	//same way.
+	cover = RoundToHalf( alpha, HalfRounding::TowardZero );//= mirrored (kCoverShader)
 }
 
 void BuildMipChain( Plates& plates )
 {
+	//The plates and the cover are built the same way; the GPU has one
+	//glGenerateMipmap, whatever the texture's format.
 	for( size_t l = 1; l < plates.levels.size(); ++l )
 	{
 		const Plates::Level& above = plates.levels[ l - 1 ];
 		Plates::Level& level       = plates.levels[ l ];
-
-		const auto texel = [ &above ]( int x, int y ) {
-			x = std::clamp( x, 0, above.width - 1 );
-			y = std::clamp( y, 0, above.height - 1 );
-			return above.texels.data() + ( static_cast< size_t >( y ) * static_cast< size_t >( above.width ) + static_cast< size_t >( x ) ) * 4;
-		};
-
-		//Two paths, as measured. Level 1, and any level made from one with an
-		//odd side, is a bilinear sample of the level above at the new texel's
-		//centre -- fixed-point weights, float arithmetic, one rounding with
-		//ties away from zero. Every other level halves exactly and is a 2x2
-		//box done as two rounded steps: each row's pair averaged and rounded
-		//to half, then the two rows.
-		const bool halves = above.width == 2 * level.width && above.height == 2 * level.height;
-
-		for( int y = 0; y < level.height; ++y )
-		{
-			for( int x = 0; x < level.width; ++x )
-			{
-				float* out = level.texels.data() + ( static_cast< size_t >( y ) * static_cast< size_t >( level.width ) + static_cast< size_t >( x ) ) * 4;
-
-				if( l >= 2 && halves )
-				{
-					const float* a = texel( 2 * x, 2 * y );
-					const float* b = texel( 2 * x + 1, 2 * y );
-					const float* c = texel( 2 * x, 2 * y + 1 );
-					const float* d = texel( 2 * x + 1, 2 * y + 1 );
-					for( int ch = 0; ch < 4; ++ch )
-					{
-						const float bottom = RoundToHalf( a[ ch ] + ( b[ ch ] - a[ ch ] ) * 0.5f, HalfRounding::ToNearestEven );
-						const float top    = RoundToHalf( c[ ch ] + ( d[ ch ] - c[ ch ] ) * 0.5f, HalfRounding::ToNearestEven );
-						out[ ch ]          = RoundToHalf( bottom + ( top - bottom ) * 0.5f, HalfRounding::ToNearestEven );
-					}
-					continue;
-				}
-
-				const float u  = ( static_cast< float >( x ) + 0.5f ) / static_cast< float >( level.width );
-				const float v  = ( static_cast< float >( y ) + 0.5f ) / static_cast< float >( level.height );
-				const float sx = u * static_cast< float >( above.width ) - 0.5f;
-				const float sy = v * static_cast< float >( above.height ) - 0.5f;
-				const float x0 = std::floor( sx );
-				const float y0 = std::floor( sy );
-				const float fx = fixedWeight( sx - x0 );
-				const float fy = fixedWeight( sy - y0 );
-				const int ix   = static_cast< int >( x0 );
-				const int iy   = static_cast< int >( y0 );
-
-				const float* t00 = texel( ix, iy );
-				const float* t10 = texel( ix + 1, iy );
-				const float* t01 = texel( ix, iy + 1 );
-				const float* t11 = texel( ix + 1, iy + 1 );
-				for( int ch = 0; ch < 4; ++ch )
-				{
-					const float bottom = t00[ ch ] * ( 1.0f - fx ) + t10[ ch ] * fx;
-					const float top    = t01[ ch ] * ( 1.0f - fx ) + t11[ ch ] * fx;
-					out[ ch ]          = RoundToHalf( bottom * ( 1.0f - fy ) + top * fy, HalfRounding::TiesAway );
-				}
-			}
-		}
+		buildLevel( l, above.texels.data(), above.width, above.height, level.texels.data(), level.width, level.height, 4 );
+		buildLevel( l, above.cover.data(), above.width, above.height, level.cover.data(), level.width, level.height, 1 );
 	}
 }
 
 float SampleTrilinear( const Plates& plates, float u, float v, float lod, int channel )
 {
-	const int maxLevel = static_cast< int >( plates.levels.size() ) - 1;
-	if( maxLevel < 0 )
-		return 0.0f;
+	return sampleTrilinear( plates, platesOf, u, v, lod, channel );
+}
 
-	//The LOD is held as a half float, rounded to nearest; the blend between
-	//the two levels is its fraction truncated to six bits, a 64th. So the
-	//step is finer at LOD 0.3 than at LOD 3.3 -- measured, not chosen.
-	const float clamped = std::clamp( lod, 0.0f, static_cast< float >( maxLevel ) );
-	const float held    = RoundToHalf( clamped, HalfRounding::ToNearestEven );
-	int level           = static_cast< int >( std::floor( held ) );
-	float blend         = std::floor( ( held - static_cast< float >( level ) ) * 64.0f ) / 64.0f;
-	if( level >= maxLevel )
-	{
-		level = maxLevel;
-		blend = 0.0f;
-	}
-
-	//Filtered in float across both levels, and what comes back is rounded to
-	//half once, ties away from zero.
-	const float near = sampleLevel( plates.levels[ static_cast< size_t >( level ) ], u, v, channel );
-	if( blend == 0.0f )
-		return RoundToHalf( near, HalfRounding::TiesAway );
-
-	const float far = sampleLevel( plates.levels[ static_cast< size_t >( level + 1 ) ], u, v, channel );
-	return RoundToHalf( near + ( far - near ) * blend, HalfRounding::TiesAway );
+float SampleCover( const Plates& plates, float u, float v, float lod )
+{
+	return sampleTrilinear( plates, coverOf, u, v, lod, 0 );
 }
 
 float SampleThreshold( const float* table, float a, int shape )
@@ -398,7 +445,12 @@ float Coverage( const Settings& s, const Plates& plates, const float* thresholds
 	const float cv         = glslClamp( centrePixY / s.size[ 1 ], s.halfTexel[ 1 ], 1.0f - s.halfTexel[ 1 ] );//= mirrored
 	const float tone       = SampleTrilinear( plates, cu, cv, s.plateLod, i );//= mirrored
 
-	const float a = DotGain( tone, s.dotGain );//the GLSL's two `a` lines, mirrored in Separation.cpp
+	//The ink of the picture the cell covers, not that ink diluted by the
+	//transparency around it: the cell's mean divided by its mean alpha.
+	const float cover   = SampleCover( plates, cu, cv, s.plateLod );//= mirrored
+	const float covered = cover > 0.001f ? tone / cover : 0.0f;//= mirrored
+
+	const float a = DotGain( covered, s.dotGain );//the GLSL's two `a` lines, mirrored in Separation.cpp
 
 	const float T = SampleThreshold( thresholds, a, s.shape );//= mirrored
 
