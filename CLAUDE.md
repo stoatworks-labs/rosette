@@ -190,7 +190,7 @@ separation.
   7.27.1 on win-lab (no GPU — Mesa llvmpipe), and `oxbow selftest` gave
   **120 frames, gl error 0x0, PASS**. `AGENTS.md` has what that does and does
   not prove, and the two Windows traps.
-- v0.2.1: WINDOWS_PENDING
+- v0.2.1: In Resolume Arena 7.27.1 on software rendering, v0.2.1 passes the fleet's Arena gate: it loads, draws and stays up, 44 controls change the picture (2 once the control they depend on is set), and all 9 presets are listed and recall exactly. Its two audio controls need a sound input the virtual machine doesn't have.
 
 ## Not done yet
 - In Arena on macOS only the preset menu has been checked: Arena 7.29 on an

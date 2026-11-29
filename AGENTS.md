@@ -751,7 +751,7 @@ Resolume Arena 7.29 on the same M4 Max, driven through Arena's REST API. All
 nine presets are listed in Arena's preset menu, and each recalls exactly. That
 is what the run checked: the presets.
 
-**Windows, v0.2.1:** WINDOWS_PENDING
+**Windows, v0.2.1:** In Resolume Arena 7.27.1 on software rendering, v0.2.1 passes the fleet's Arena gate: it loads, draws and stays up, 44 controls change the picture (2 once the control they depend on is set), and all 9 presets are listed and recall exactly. Its two audio controls need a sound input the virtual machine doesn't have.
 
 **Verified in a real host on Windows — 2026-09-21, win-lab** (an x64 Windows 11 Pro
 VM with **no GPU**: OpenGL is Mesa llvmpipe dropped in beside Arena; Resolume

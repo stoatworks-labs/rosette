@@ -10,7 +10,7 @@
 > **registered, loaded and instantiated in Resolume Arena 7.27.1** on Windows, on
 > a software rasteriser, and loaded in **Arena 7.29 on macOS**, where its presets
 > list in Arena's own menu and recall exactly; that run checked the presets and
-> nothing else. WINDOWS_PENDING
+> nothing else. In Resolume Arena 7.27.1 on software rendering, v0.2.1 passes the fleet's Arena gate: it loads, draws and stays up, 44 controls change the picture (2 once the control they depend on is set), and all 9 presets are listed and recall exactly. Its two audio controls need a sound input the virtual machine doesn't have.
 > The [OpenFX build](#openfx--resolve-vegas-nuke-natron) matches the GPU in **over
 > 99% of pixels** (a mean of **0.002/255** apart) and renders **byte-identical** to
 > the test host in DaVinci Resolve Studio 21.1 on macOS, as a Fusion tool. It's
@@ -356,7 +356,7 @@ in Arena 7.29 on the same M4 Max, driven through Arena's REST API: all nine
 presets are listed in Arena's preset menu, and each recalls exactly. The
 presets are what that run checked.
 
-**The Resolume build on Windows, v0.2.1.** WINDOWS_PENDING
+**The Resolume build on Windows, v0.2.1.** In Resolume Arena 7.27.1 on software rendering, v0.2.1 passes the fleet's Arena gate: it loads, draws and stays up, 44 controls change the picture (2 once the control they depend on is set), and all 9 presets are listed and recall exactly. Its two audio controls need a sound input the virtual machine doesn't have.
 
 **The Resolume build in Arena on Windows, 2026-09-21.** An x64 Windows DLL
 was cross-compiled in the Parallels guest on this Mac (ARM64 Windows 11, MSVC 2022 Build Tools,
